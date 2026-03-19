@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openseed"
+version = "2.0.0"
+description = "Autonomous multi-agent gardening system built on Strands SDK"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "strands-agents>=0.1.0",
+    "duckdb>=0.9.0",
+    "pydantic>=2.0",
+    "pyyaml>=6.0",
+    "httpx>=0.25",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-asyncio>=0.21",
+]
+
+[project.scripts]
+openseed = "openseed.__main__:main"
+openseed-plant = "openseed.plant.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["openseed*"]
+
+[tool.pytest.ini_options]
+testpaths = ["openseed/tests"]
+asyncio_mode = "auto"
