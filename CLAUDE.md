@@ -1,5 +1,22 @@
 # TheGardener - Autonomous Multi-Agent Orchestrator
 
+## Project Purpose
+
+**This project is a template system** for creating new Gardener instances. The harness, seed-template, base code, and skills serve as the foundation for planting new autonomous agents with their own `seed.md` that defines their unique purpose and capabilities.
+
+**To create a new Gardener instance:**
+1. Clone this repository
+2. Create a `seed.md` that defines your agent's unique identity, purpose, and skills
+3. The harness loads the seed and configures the agent accordingly
+
+**Key Components:**
+- **Harness** (`thegardener/harness.py`) - Runtime that launches all agents with proper context
+- **Seed Template** (`seed-template.md`) - Blueprint for defining new agent instances
+- **Skills** (`.claude/skills/`) - Reusable capabilities that agents can load
+- **Base Code** (`thegardener/`) - Core orchestrator, agent memory, and input handling
+
+---
+
 ## Overview
 
 **TheGardener** is an autonomous agent built on the Strands Python SDK that processes inputs from GitHub and WhatsApp (extensible to other sources), decides what actions to take, and can create new specialized agents using the teach-agent skill.
