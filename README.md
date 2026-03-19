@@ -28,7 +28,59 @@ This repository provides the foundation for **planting new Gardener instances**:
 
 ---
 
-## Architecture
+## Core Architecture
+
+### 1. The Orchestrator
+
+Self-healing loop that plans and orchestrates based on:
+- **seed.md** - Agent identity and purpose definition
+- **Memory** - Persistent context, facts, preferences, learnings
+- **Learnings** - Accumulated knowledge from past tasks
+- **Inputs** - Signals from GitHub, WhatsApp, Discord, etc.
+
+### 2. Generic Agent
+
+Wraps skill.md files as executable agents. Any skill in `.claude/skills/[name]/skill.md` becomes an agent with:
+- Persistent memory (DuckDB)
+- Session tracking
+- Task metrics
+- Tool usage logging
+- Conversation history
+
+### 3. The Garden
+
+DuckDB-backed persistent storage:
+- **Memory** - Context, facts, preferences, learnings
+- **Learnings** - Accumulated knowledge from completed tasks
+- **Metrics** - Per-task duration, cost, success/failure rates
+- **History** - Full conversation and execution history
+
+### 4. The Dashboard
+
+Human interface for:
+- **Observability** - See what agents are doing in real-time
+- **Approval Gates** - Review and approve before execution
+- **Config Settings** - Manage agent preferences, skills, inputs
+- **Metrics** - Cost, tokens, success rates, task completion
+
+### 5. Inputs
+
+Pluggable input adapters:
+- **GitHub SDLC** - Issues, PRs, projects, actions via gh CLI
+- **WhatsApp** - Messages via Neonize Python library
+- **Discord** - Messages/events via discord.py
+- **Extensible** - Add new sources (Slack, email, webhooks)
+
+### 6. Outputs
+
+Publish work products:
+- **Docs** - Generated documentation via GitHub Pages
+- **Daily Blog** - Automated work summaries via GitHub Pages
+- **Extensible** - Add new outputs (Slack posts, emails, RSS)
+
+---
+
+## Architecture Diagram
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐

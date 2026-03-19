@@ -55,53 +55,110 @@
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-## Core Components
+## Core Architecture
 
-### Agent Harness (`thegardener/harness.py`)
+### 1. The Orchestrator (`thegardener/core.py`)
 
-Responsible for launching all agents with proper context:
+The self-healing loop that plans and orchestrates based on:
+- **seed.md** - Agent identity and purpose definition
+- **Memory** - Persistent context, facts, preferences, learnings
+- **Learnings** - Accumulated knowledge from past tasks
+- **Inputs** - Signals from GitHub, WhatsApp, Discord, etc.
 
 ```python
-from thegardener import AgentHarness
+async def run_cycle():
+    # 1. Poll all inputs
+    signals = await gather_signals()
 
-harness = AgentHarness()
+    for signal in signals:
+        # 2. Classify task
+        task_type = classifier.classify(signal)
 
-# Create TheGardener orchestrator
-gardener = harness.create_gardener()
+        # 3. Get or create agent
+        if skill_exists(task_type):
+            agent = harness.get_or_create_agent(task_type)
+        else:
+            # teach-agent learns and creates new skill
+            agent = harness.get_or_create_agent("teach-agent")
+            agent.learn(signal.content)
+            agent = harness.get_or_create_agent(new_skill)
 
-# Get any skill as an agent
-agent = harness.get_or_create_agent("gsd-2")
+        # 4. Execute with memory
+        result = agent(signal.content, task_type=task_type)
 
-# Shutdown cleanly
-harness.shutdown()
+        # 5. Store in memory
+        agent.remember(f"Processed: {signal.content}", MemoryType.CONTEXT)
 ```
 
-### Agent with Memory (`thegardener/agent.py`)
+### 2. Generic Agent (`thegardener/agent.py`)
 
-All agents (including TheGardener) use `AgentWithMemory` which provides:
+Wraps skill.md files as executable agents. Any skill in `.claude/skills/[name]/skill.md` becomes an agent:
 
-- **Persistent Memory**: DuckDB-backed context, facts, preferences, learnings
-- **Session Tracking**: Start/end sessions, track stats
-- **Task Metrics**: Per-task duration, cost, success/failure
-- **Tool Usage Tracking**: Log all tool calls with duration and results
-- **Conversation History**: Full message history
+```python
+from thegardener import AgentWithMemory
 
-### TheGardener (`thegardener/core.py`)
+# Load any skill as an agent
+agent = AgentWithMemory("gsd-2")
+agent("Execute this task...")
 
-The orchestrator agent that:
+# All agents share:
+# - Persistent memory (DuckDB)
+# - Session tracking
+# - Task metrics
+# - Tool usage logging
+# - Conversation history
+```
 
-- Polls inputs from GitHub and WhatsApp
-- Classifies tasks and decides routing
-- Delegates to specialized agents
-- Creates new agents via teach-agent for unknown tasks
+### 3. The Garden (`thegardener/memory/`)
 
-### Input Sources (`thegardener/inputs/`)
+DuckDB-backed persistent storage for:
+- **Memory** - Context, facts, preferences, learnings
+- **Learnings** - Accumulated knowledge from completed tasks
+- **Metrics** - Per-task duration, cost, success/failure rates
+- **History** - Full conversation and execution history
+- **agent_session** - Session tracking and stats
+- **task_metrics** - Per-task performance data
+- **tool_usage** - All tool calls with duration and results
 
-Pluggable input adapters:
+### 4. The Dashboard (web/)
 
-- `GitHubInput`: Poll issues/PRs via gh CLI
-- `WhatsAppInput`: Receive messages via Neonize
-- `CLIInput`: Manual command input
+Human interface for:
+- **Observability** - See what agents are doing in real-time
+- **Approval Gates** - Review and approve before execution
+- **Config Settings** - Manage agent preferences, skills, inputs
+- **Metrics** - Cost, tokens, success rates, task completion
+- **Memory Browser** - Explore accumulated knowledge
+
+### 5. Inputs (`thegardener/inputs/`)
+
+Pluggable input adapters for signal sources:
+- **GitHub SDLC** - Issues, PRs, projects, actions via gh CLI
+- **WhatsApp** - Messages via Neonize Python library
+- **Discord** - Messages/events via discord.py
+- **Extensible** - Add new sources (Slack, email, webhooks, etc.)
+
+```python
+from thegardener.inputs import GitHubInput, WhatsAppInput, DiscordInput
+
+github = GitHubInput(repo="owner/repo")
+whatsapp = WhatsAppInput(allowed_jids=["1234567890@s.whatsapp.net"])
+discord = DiscordInput(token="bot-token", guild_id="guild-id")
+```
+
+### 6. Outputs (`thegardener/outputs/`)
+
+Publish work products:
+- **Docs** - Generated documentation via GitHub Pages
+- **Daily Blog** - Automated work summaries via GitHub Pages
+- **Extensible** - Add new outputs (Slack posts, emails, RSS, etc.)
+
+```python
+from thegardener.outputs import GitHubPagesOutput
+
+pages = GitHubPagesOutput(branch="gh-pages")
+pages.publish("daily-summary.md", content)
+pages.publish("docs/api.md", api_docs)
+```
 
 ## DuckDB Schema
 
