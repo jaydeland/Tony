@@ -45,6 +45,13 @@ from thegardener.inputs import (
     WhatsAppInput,
     CLIInput,
 )
+from thegardener.outputs import (
+    Output,
+    GitHubPagesOutput,
+    DailyBlogOutput,
+    ConsoleOutput,
+)
+from thegardener.dashboard.api import DashboardAPI
 
 __all__ = [
     # Core
@@ -67,4 +74,11 @@ __all__ = [
     "GitHubInput",
     "WhatsAppInput",
     "CLIInput",
+    # Outputs
+    "Output",
+    "GitHubPagesOutput",
+    "DailyBlogOutput",
+    "ConsoleOutput",
+    # Dashboard
+    "DashboardAPI",
 ]

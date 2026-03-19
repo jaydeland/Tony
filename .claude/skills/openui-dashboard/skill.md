@@ -1,9 +1,9 @@
 ---
 name: openui-dashboard
-description: Generate dashboard UIs using the OpenUI spec (openui.com) with a React + DuckDB backend. Use this skill when building dashboards, data visualization UIs, or any LLM-driven UI generation where you want the model to output structured OpenUI Lang instead of raw HTML/JSX. The orchestrator agent uses this to generate dashboards from DuckDB query results.
-trigger: When the user wants to generate dashboard UI from OpenUI spec, build LLM-generated interfaces with React, create dashboard components from DuckDB data, or generate UI using the OpenUI Lang specification.
-version: 1.0.0
-tags: [openui, dashboard, react, duckdb, llm-ui, ui-generation, data-visualization]
+description: Generate dashboard UIs using the OpenUI spec (openui.com) with a React + DuckDB backend. Use this skill when building dashboards, data visualization UIs, chat interfaces, or any LLM-driven UI generation. Includes pre-built chat session support for TheGardener.
+trigger: When the user wants to generate dashboard UI from OpenUI spec, build LLM-generated interfaces with React, create dashboard components from DuckDB data, generate chat UIs, or use the OpenUI Lang specification.
+version: 2.0.0
+tags: [openui, dashboard, react, duckdb, llm-ui, ui-generation, data-visualization, chat]
 authors: [openseed]
 inputs:
   database_schema: "DuckDB schema (table names, columns, types) — required for meaningful component design"
@@ -15,6 +15,7 @@ outputs:
   openui_component_library: "TypeScript component definitions with Zod schemas for the dashboard domain"
   system_prompt: "System prompt fragment to give to the LLM so it outputs valid OpenUI Lang"
   duckdb_integration: "Python/TypeScript helper to run DuckDB queries and pass results to the UI"
+  chat_session_support: "Full chat session UI with SSE/WebSocket streaming to TheGardener"
 ---
 
 # OpenUI Dashboard Generation Skill
@@ -417,6 +418,76 @@ export const dashboardLibrary = createLibrary({
 ---
 
 ## Step 4 — Orchestrator Agent Integration
+
+The **orchestrator agent** (the Gardener in OpenSeed) generates the OpenUI Lang output. Here is how to wire it up:
+
+---
+
+## Step 3.5 — Chat Session Implementation (NEW)
+
+The dashboard skill now includes **full chat session support** for TheGardener. This implementation provides:
+
+### Chat Server (`web/server.py`)
+
+```python
+# FastAPI chat server with WebSocket streaming
+from fastapi import FastAPI, WebSocket
+from web.server import ChatServer, ChatDatabase
+
+# Routes:
+# POST /api/chat/session     - Create new chat session
+# GET  /api/chat/sessions    - List all sessions
+# GET  /api/chat/{id}/history - Get conversation history
+# POST /api/chat/{id}/message - Send message, stream SSE response
+# WS   /api/chat/{id}/ws      - WebSocket real-time streaming
+```
+
+### Chat UI (`web/ChatApp.tsx`)
+
+React chat interface with:
+- Session sidebar (create/select sessions)
+- Message feed with user/assistant styling
+- SSE streaming for real-time responses
+- WebSocket support for bidirectional communication
+
+### Component Library (`web/dashboard-library.ts`)
+
+Pre-built chat components:
+- `ChatMessage` - Role-based message styling
+- `ChatFeed` - Scrollable message container
+- `ChatInput` - Text input with send button
+- `SessionCard` - Session list item
+- `StatusBadge` - Status indicator
+
+### Running the Chat Server
+
+```bash
+# Terminal 1 - Start chat server
+cd web
+pip install -r requirements.txt
+python server.py
+
+# Terminal 2 - Start React dev server
+cd web
+npm install
+npm run dev
+
+# Open http://localhost:5173
+```
+
+### TheGardener Integration
+
+Chat messages flow through TheGardener's classification system:
+1. User sends message via chat UI
+2. Server stores message in `chat_message` table
+3. TheGardener classifies content keywords
+4. Delegates to appropriate skill agent (gsd-2, obsidian, dashboard, etc.)
+5. Response streams back via SSE/WebSocket
+6. Stored in conversation history
+
+---
+
+## Step 4 — Orchestrator Agent Integration (Original)
 
 The **orchestrator agent** (the Gardener in OpenSeed) generates the OpenUI Lang output. Here is how to wire it up:
 

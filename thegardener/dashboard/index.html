@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TheGardener Dashboard</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #0f172a; color: #e2e8f0; }
+        .card { background-color: #1e293b; border-radius: 8px; padding: 16px; }
+        .stat-value { font-size: 2rem; font-weight: bold; color: #38bdf8; }
+        .stat-label { color: #94a3b8; font-size: 0.875rem; }
+        .agent-badge { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 0.75rem; }
+        .agent-running { background-color: #22c55e; color: white; }
+        .agent-available { background-color: #64748b; color: white; }
+        .task-success { border-left: 3px solid #22c55e; }
+        .task-failure { border-left: 3px solid #ef4444; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // Stats Card Component
+        function StatsCard({ title, value, color }) {
+            return (
+                <div className="card">
+                    <div className="stat-label">{title}</div>
+                    <div className={`stat-value ${color}`}>{value}</div>
+                </div>
+            );
+        }
+
+        // Agent Status Component
+        function AgentStatus({ agents }) {
+            return (
+                <div className="card">
+                    <h3 className="text-lg font-semibold mb-4">Agents</h3>
+                    <div className="space-y-2">
+                        {agents.map(agent => (
+                            <div key={agent.id} className="flex items-center justify-between">
+                                <span>{agent.id}</span>
+                                <span className={`agent-badge ${agent.status === 'running' ? 'agent-running' : 'agent-available'}`}>
+                                    {agent.status}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // Task List Component
+        function TaskList({ tasks }) {
+            return (
+                <div className="card">
+                    <h3 className="text-lg font-semibold mb-4">Recent Tasks</h3>
+                    <div className="space-y-2">
+                        {tasks.map(task => (
+                            <div key={task.id} className={`p-2 rounded ${task.status === 'success' ? 'task-success' : 'task-failure'}`} style={{ backgroundColor: '#334155' }}>
+                                <div className="flex justify-between">
+                                    <span className="font-medium">{task.task_type}</span>
+                                    <span className={`text-xs ${task.status === 'success' ? 'text-green-400' : 'text-red-400'}`}>
+                                        {task.status}
+                                    </span>
+                                </div>
+                                <div className="text-xs text-gray-400 mt-1">
+                                    {task.agent_id} • {task.duration_ms}ms • ${task.cost?.toFixed(4)}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // Session List Component
+        function SessionList({ sessions }) {
+            return (
+                <div className="card">
+                    <h3 className="text-lg font-semibold mb-4">Sessions</h3>
+                    <div className="space-y-2">
+                        {sessions.map(session => (
+                            <div key={session.id} className="p-2 rounded" style={{ backgroundColor: '#334155' }}>
+                                <div className="flex justify-between">
+                                    <span className="font-medium">{session.agent_id}</span>
+                                    <span className="text-xs text-gray-400">{session.status}</span>
+                                </div>
+                                <div className="text-xs text-gray-400 mt-1">
+                                    {session.tasks_completed} completed • {session.tasks_failed} failed • ${session.total_cost?.toFixed(4)}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // Main Dashboard Component
+        function Dashboard() {
+            const [stats, setStats] = useState({});
+            const [agents, setAgents] = useState([]);
+            const [tasks, setTasks] = useState([]);
+            const [sessions, setSessions] = useState([]);
+            const [loading, setLoading] = useState(true);
+
+            const fetchData = async () => {
+                try {
+                    const [statsRes, agentsRes, tasksRes, sessionsRes] = await Promise.all([
+                        fetch('/api/stats'),
+                        fetch('/api/agents'),
+                        fetch('/api/tasks?days=7'),
+                        fetch('/api/sessions?limit=20')
+                    ]);
+
+                    const statsData = await statsRes.json();
+                    const agentsData = await agentsRes.json();
+                    const tasksData = await tasksRes.json();
+                    const sessionsData = await sessionsRes.json();
+
+                    setStats(statsData);
+                    setAgents(agentsData);
+                    setTasks(tasksData);
+                    setSessions(sessionsData);
+                    setLoading(false);
+                } catch (error) {
+                    console.error('Failed to fetch data:', error);
+                    setLoading(false);
+                }
+            };
+
+            useEffect(() => {
+                fetchData();
+                const interval = setInterval(fetchData, 10000); // Refresh every 10 seconds
+                return () => clearInterval(interval);
+            }, []);
+
+            // Calculate totals
+            const totalSessions = Object.values(stats).reduce((sum, s) => sum + (s.total_sessions || 0), 0);
+            const totalTasks = Object.values(stats).reduce((sum, s) => sum + (s.tasks_completed || 0), 0);
+            const totalCost = Object.values(stats).reduce((sum, s) => sum + (s.total_cost || 0), 0);
+            const successRate = totalTasks > 0
+                ? Math.round((totalTasks / (totalTasks + Object.values(stats).reduce((sum, s) => sum + (s.tasks_failed || 0), 0))) * 100)
+                : 0;
+
+            if (loading) {
+                return <div className="p-8 text-center">Loading dashboard...</div>;
+            }
+
+            return (
+                <div className="p-8">
+                    <h1 className="text-3xl font-bold mb-8">TheGardener Dashboard</h1>
+
+                    {/* Stats Row */}
+                    <div className="grid grid-cols-4 gap-4 mb-8">
+                        <StatsCard title="Total Sessions" value={totalSessions} color="text-blue-400" />
+                        <StatsCard title="Tasks Completed" value={totalTasks} color="text-green-400" />
+                        <StatsCard title="Success Rate" value={`${successRate}%`} color="text-purple-400" />
+                        <StatsCard title="Total Cost" value={`$${totalCost.toFixed(4)}`} color="text-yellow-400" />
+                    </div>
+
+                    {/* Content Grid */}
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="col-span-1">
+                            <AgentStatus agents={agents} />
+                        </div>
+                        <div className="col-span-1">
+                            <TaskList tasks={tasks} />
+                        </div>
+                    </div>
+
+                    <div className="mt-4">
+                        <SessionList sessions={sessions} />
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<Dashboard />);
+    </script>
+</body>
+</html>

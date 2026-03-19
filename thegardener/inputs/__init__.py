@@ -8,6 +8,7 @@ from typing import AsyncGenerator
 from dataclasses import dataclass, field
 from datetime import datetime
 import asyncio
+import sys
 
 from thegardener.core import Signal, SignalSource, SignalType
 
@@ -229,9 +230,27 @@ class CLIInput(InputSource):
         self._running = True
 
     async def poll(self) -> AsyncGenerator[Signal, None]:
-        """Check for CLI inputs."""
+        """Poll stdin for CLI input."""
+        # First yield any queued items
         while not self._queue.empty():
             yield await self._queue.get()
+
+        # Then poll stdin for new input
+        try:
+            loop = asyncio.get_event_loop()
+            line = await loop.run_in_executor(
+                None, sys.stdin.readline
+            )
+            if line.strip():
+                yield Signal(
+                    id=f"cli-{int(datetime.now().timestamp())}",
+                    source=SignalSource.CLI,
+                    type=SignalType.COMMAND,
+                    content=line.strip(),
+                )
+        except Exception as e:
+            # Ignore stdin errors (e.g., when not running interactively)
+            pass
 
     def submit(self, content: str):
         """Submit a command to the CLI input source."""

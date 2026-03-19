@@ -5,11 +5,19 @@
 **This project is a template system** for creating new Gardener instances. The harness, seed-template, base code, and skills serve as the foundation for planting new autonomous agents with their own `seed.md` that defines their unique purpose and capabilities.
 
 **To create a new Gardener instance:**
+
+Option A - Use the Bootstrap Script (Recommended):
+```bash
+python thegardener/bootstrap.py
+```
+
+Option B - Manual Setup:
 1. Clone this repository
 2. Create a `seed.md` that defines your agent's unique identity, purpose, and skills
 3. The harness loads the seed and configures the agent accordingly
 
 **Key Components:**
+- **Bootstrap** (`thegardener/bootstrap.py`) - Self-healing script that clones repo, sets up SSH, interviews user, generates seed.md
 - **Harness** (`thegardener/harness.py`) - Runtime that launches all agents with proper context
 - **Seed Template** (`seed-template.md`) - Blueprint for defining new agent instances
 - **Skills** (`.claude/skills/`) - Reusable capabilities that agents can load

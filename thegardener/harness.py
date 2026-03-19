@@ -10,6 +10,7 @@ The harness is responsible for:
 """
 
 import logging
+import yaml
 from pathlib import Path
 from typing import Optional, Any
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ class SkillLoader:
 
     def __init__(self):
         self._cache: dict[str, dict] = {}
+        self._frontmatter_cache: dict[str, dict] = {}
 
     def load_skill(self, skill_name: str) -> Optional[dict]:
         """Load a skill's markdown content and metadata."""
@@ -53,9 +55,43 @@ class SkillLoader:
         self._cache[skill_name] = skill
         return skill
 
+    def parse_frontmatter(self, skill_name: str) -> dict:
+        """Parse YAML frontmatter from skill content."""
+        if skill_name in self._frontmatter_cache:
+            return self._frontmatter_cache[skill_name]
+
+        skill = self.load_skill(skill_name)
+        if not skill:
+            return {}
+
+        content = skill["content"]
+        if not content.startswith("---"):
+            return {}
+
+        try:
+            end = content.index("---", 3)  # Find closing ---
+            yaml_content = content[4:end].strip()
+            frontmatter = yaml.safe_load(yaml_content) or {}
+            self._frontmatter_cache[skill_name] = frontmatter
+            return frontmatter
+        except (ValueError, yaml.YAMLError):
+            return {}
+
     def extract_purpose(self, skill_content: str) -> str:
-        """Extract purpose/synopsis from skill markdown."""
+        """Extract purpose from YAML frontmatter or markdown."""
+        # Try frontmatter description first
         lines = skill_content.split("\n")
+        if skill_content.startswith("---"):
+            try:
+                end = skill_content.index("---", 3)
+                yaml_content = skill_content[4:end].strip()
+                frontmatter = yaml.safe_load(yaml_content) or {}
+                if frontmatter.get("description"):
+                    return frontmatter["description"]
+            except (ValueError, yaml.YAMLError):
+                pass
+
+        # Fallback to markdown parsing
         purpose_lines = []
         capturing = False
 
@@ -70,6 +106,10 @@ class SkillLoader:
                     purpose_lines.append(line.strip())
 
         return " ".join(purpose_lines) if purpose_lines else "A specialized agent."
+
+    def get_frontmatter(self, skill_name: str) -> dict:
+        """Get parsed frontmatter for a skill."""
+        return self.parse_frontmatter(skill_name)
 
     def list_skills(self) -> list[str]:
         """List all available skills."""
@@ -218,20 +258,43 @@ Decision framework:
             Args:
                 content: Content to classify
             """
-            classifier = TaskClassifier()
-            signal = Signal(
-                id="temp",
-                source=SignalSource.CLI,
-                type=SignalType.COMMAND,
-                content=content,
-            )
-            return classifier.classify(signal)
+            # Simple keyword-based classification
+            content_lower = content.lower()
+            if any(kw in content_lower for kw in ["obsidian", "bookmark", "note"]):
+                return "obsidian"
+            if any(kw in content_lower for kw in ["fix", "bug", "issue", "resolve"]):
+                return "gsd-2"
+            if any(kw in content_lower for kw in ["roadmap", "plan", "feature"]):
+                return "gsd-2"
+            if any(kw in content_lower for kw in ["dashboard", "chart", "metrics", "visualize"]):
+                return "dashboard"
+            if any(kw in content_lower for kw in ["pr", "repo", "workflow", "github"]):
+                return "gh-cli"
+            return "unknown"
+
+        @tool
+        def process_chat_message(session_id: str, content: str) -> str:
+            """Process a chat message and return the response.
+
+            Args:
+                session_id: Chat session ID
+                content: Message content
+            """
+            # Classify and delegate based on content
+            task_type = classify_input(content)
+
+            if task_type == "unknown":
+                # Teach-agent learns new patterns
+                return create_new_agent(content)
+
+            return delegate_to_agent(task_type, content)
 
         return [
             delegate_to_agent,
             create_new_agent,
             check_available_agents,
             classify_input,
+            process_chat_message,
         ]
 
     def get_or_create_agent(self, skill_name: str) -> Optional[AgentWithMemory]:

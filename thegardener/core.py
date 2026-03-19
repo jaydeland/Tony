@@ -19,6 +19,9 @@ from typing import Optional
 from strands import Agent
 from strands.models.anthropic import AnthropicModel
 
+from .agent import AgentWithMemory, AgentConfig
+from .harness import SkillLoader
+
 logger = logging.getLogger("thegardener")
 
 # ============================================================================
@@ -60,90 +63,50 @@ class ActionResult:
 class TaskClassifier:
     """Classifies incoming signals to determine action routing."""
 
-    KNOWN_TASKS = {
-        "obsidian": ["obsidian", "bookmark", "note", "vault"],
-        "github-fix": ["fix", "bug", "issue", "resolve", "patch"],
-        "roadmap": ["roadmap", "plan", "feature", "milestone", "slice"],
-        "web-extract": ["extract", "article", "content", "scrape", "fetch"],
-        "github-ops": ["pr", "repo", "release", "workflow", "action"],
-        "dashboard": ["dashboard", "visualize", "chart", "metrics"],
-        "code-review": ["review", "analyze", "assess"],
-    }
+    def __init__(self, skill_loader=None):
+        self.skill_loader = skill_loader
+        self._routing_table: dict[str, list] = {}
+        self._build_routing_table()
+
+    def _build_routing_table(self) -> dict[str, list]:
+        """Build keyword-to-agent mapping from skill frontmatter."""
+        if not self.skill_loader:
+            # Fallback to hardcoded defaults
+            self._routing_table = {
+                "obsidian": ["obsidian", "bookmark", "note", "vault"],
+                "github-fix": ["fix", "bug", "issue", "resolve", "patch"],
+                "roadmap": ["roadmap", "plan", "feature", "milestone", "slice"],
+                "web-extract": ["extract", "article", "content", "scrape", "fetch"],
+                "github-ops": ["pr", "repo", "release", "workflow", "action"],
+                "dashboard": ["dashboard", "visualize", "chart", "metrics"],
+                "code-review": ["review", "analyze", "assess"],
+            }
+            return
+
+        routing = {}
+        for skill_name in self.skill_loader.list_skills():
+            frontmatter = self.skill_loader.get_frontmatter(skill_name)
+            if frontmatter.get("tags"):
+                for tag in frontmatter["tags"]:
+                    routing[skill_name] = routing.get(skill_name, []) + [tag]
+            # Also parse description for keywords
+            desc = frontmatter.get("description", "")
+            if desc:
+                # Extract keywords from description (simple word extraction)
+                words = desc.lower().split()
+                routing[skill_name] = routing.get(skill_name, []) + words
+
+        self._routing_table = routing
 
     def classify(self, signal: Signal) -> str:
         """Returns skill name for routing."""
         content_lower = signal.content.lower()
 
-        for task_type, keywords in self.KNOWN_TASKS.items():
+        for skill_name, keywords in self._routing_table.items():
             if any(kw in content_lower for kw in keywords):
-                return task_type
+                return skill_name
 
         return "unknown"
-
-# ============================================================================
-# Skill Loader
-# ============================================================================
-
-class SkillLoader:
-    """Loads skills as Strands agents."""
-
-    SKILL_DIR = Path(".claude/skills")
-
-    def __init__(self):
-        self._agent_cache: dict[str, Agent] = {}
-
-    def skill_exists(self, skill_name: str) -> bool:
-        """Check if skill directory exists."""
-        skill_path = self.SKILL_DIR / skill_name / "skill.md"
-        return skill_path.exists()
-
-    def load_skill_as_agent(self, skill_name: str, model=None) -> Optional[Agent]:
-        """Load a skill as a Strands agent."""
-        if skill_name in self._agent_cache:
-            return self._agent_cache[skill_name]
-
-        skill_path = self.SKILL_DIR / skill_name / "skill.md"
-        if not skill_path.exists():
-            logger.warning(f"Skill not found: {skill_path}")
-            return None
-
-        skill_content = skill_path.read_text()
-
-        # Extract purpose from skill markdown
-        system_prompt = self._extract_purpose(skill_content)
-
-        agent = Agent(
-            model=model or AnthropicModel(),
-            system_prompt=system_prompt,
-            name=f"gardener-{skill_name}",
-        )
-
-        self._agent_cache[skill_name] = agent
-        return agent
-
-    def _extract_purpose(self, skill_content: str) -> str:
-        """Extract the purpose/synopsis from skill markdown."""
-        lines = skill_content.split("\n")
-        purpose_lines = []
-        capturing = False
-
-        for line in lines:
-            if line.startswith("## Purpose") or line.startswith("## Synopsis"):
-                capturing = True
-                continue
-            if capturing:
-                if line.startswith("#") or line.startswith("---"):
-                    break
-                if line.strip():
-                    purpose_lines.append(line.strip())
-
-        return " ".join(purpose_lines) if purpose_lines else "A specialized agent."
-
-    def list_available_skills(self) -> list[str]:
-        """List all available skills."""
-        if not self.SKILL_DIR.exists():
-            return []
-        return [d.name for d in self.SKILL_DIR.iterdir() if d.is_dir()]
 
 # ============================================================================
 # TheGardener - Main Orchestrator
@@ -165,8 +128,8 @@ class TheGardener:
         cycle_interval: int = 60,
     ):
         self.model = model or AnthropicModel()
-        self.classifier = TaskClassifier()
         self.skill_loader = SkillLoader()
+        self.classifier = TaskClassifier(skill_loader=self.skill_loader)
         self.input_sources = input_sources or []
         self.cycle_interval = cycle_interval
         self._running = False
@@ -191,12 +154,15 @@ Decision framework:
 
 Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agent to learn."""
 
-        self.agent = Agent(
-            model=self.model,
-            system_prompt=self.system_prompt,
-            tools=self._create_tools(),
+        config = AgentConfig(
+            agent_id="gardener",
             name="TheGardener",
+            system_prompt=self.system_prompt,
+            model=self.model,
+            tools=self._create_tools(),
         )
+        self.agent = AgentWithMemory(config)
+        self.agent.start_session({"type": "gardener_orchestrator"})
 
     def _create_tools(self):
         """Create Gardener's tools for delegation and management."""
@@ -210,10 +176,16 @@ Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agen
                 skill_name: Name of the skill/agent to delegate to
                 task: The task to perform
             """
-            agent = self.skill_loader.load_skill_as_agent(skill_name, self.model)
-            if not agent:
-                return f"Agent '{skill_name}' not found. Available: {self.skill_loader.list_available_skills()}"
+            skill = self.skill_loader.load_skill(skill_name)
+            if not skill:
+                return f"Agent '{skill_name}' not found. Available: {self.skill_loader.list_skills()}"
 
+            purpose = self.skill_loader.extract_purpose(skill["content"])
+            agent = Agent(
+                model=self.model,
+                system_prompt=purpose,
+                name=f"gardener-{skill_name}",
+            )
             result = agent(task)
             return str(result)
 
@@ -228,9 +200,16 @@ Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agen
                 task_description: Description of what the new agent should do
             """
             # Load teach-agent
-            teach_agent = self.skill_loader.load_skill_as_agent("teach-agent", self.model)
-            if not teach_agent:
+            teach_skill = self.skill_loader.load_skill("teach-agent")
+            if not teach_skill:
                 return "Error: teach-agent not found"
+
+            teach_purpose = self.skill_loader.extract_purpose(teach_skill["content"])
+            teach_agent = Agent(
+                model=self.model,
+                system_prompt=teach_purpose,
+                name="gardener-teach-agent",
+            )
 
             # Invoke teach-agent with the task
             result = teach_agent(
@@ -242,7 +221,7 @@ Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agen
         @tool
         def check_available_agents() -> str:
             """List all available agents/skills."""
-            skills = self.skill_loader.list_available_skills()
+            skills = self.skill_loader.list_skills()
             return f"Available agents: {', '.join(skills)}"
 
         @tool
@@ -286,13 +265,20 @@ Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agen
             )
 
         # Delegate to appropriate agent
-        agent = self.skill_loader.load_skill_as_agent(task_type, self.model)
-        if not agent:
+        skill = self.skill_loader.load_skill(task_type)
+        if not skill:
             return ActionResult(
                 success=False,
                 output=f"Agent for '{task_type}' not found",
                 agent_used=task_type,
             )
+
+        purpose = self.skill_loader.extract_purpose(skill["content"])
+        agent = Agent(
+            model=self.model,
+            system_prompt=purpose,
+            name=f"gardener-{task_type}",
+        )
 
         result = agent(signal.content)
         return ActionResult(
