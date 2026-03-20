@@ -355,7 +355,7 @@ fi
             return f"Created launch.sh at {launch_script}"
 
         @tool
-        def generate_seed_md(gardener_name: str) -> str:
+        def generate_seed_md(gardener_name: str, target_path: str) -> str:
             """Generate seed.md with Gardener identity."""
             from pathlib import Path
 
@@ -389,7 +389,7 @@ Process inputs, classify tasks, and delegate to specialized agents. When encount
 5. Self-heal on errors
 """
 
-            target = Path(gardener_name).parent / gardener_name / 'seed.md'
+            target = Path(target_path) / 'seed.md'
             target.write_text(template)
             return f"Generated seed.md at {target}"
 
@@ -553,7 +553,7 @@ fi
             logger.info(ssh_result)
 
         # 5. Generate seed.md
-        seed_result = self.tools[5](config.gardener_name)  # generate_seed_md
+        seed_result = self.tools[5](config.gardener_name, str(target))  # generate_seed_md
         logger.info(seed_result)
 
         # 6. Create launch.sh script
@@ -588,7 +588,7 @@ fi
 
         return "retry"
 
-    async def _apply_recovery(self, recovery: str):
+    async def _apply_recovery(self, recovery: str, config=None):
         """Apply recovery action."""
         if recovery == "request_permissions":
             self.tools[1]()  # request_permissions
@@ -597,7 +597,9 @@ fi
         elif recovery == "fallback_https":
             pass  # Handled by clone_repo tool
         elif recovery == "regenerate_seed_md":
-            self.tools[5]("gardener")  # generate_seed_md - uses default name
+            name = config.gardener_name if config else "gardener"
+            target = config.target_path if config else Path("..") / name
+            self.tools[5](name, str(target))  # generate_seed_md
 
 
 # ============================================================================
