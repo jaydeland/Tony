@@ -569,15 +569,7 @@ fi
             logger.info(ssh_result)
 
         # 5. Generate seed.md
-        seed_config = {
-            "gardener_name": config.gardener_name,
-            "primary_focus": config.primary_focus,
-            "input_sources": [s.value for s in config.input_sources],
-            "output_channels": [c.value for c in config.output_channels],
-            "memory_config": config.memory_config.value,
-            "target_path": str(target),
-        }
-        seed_result = self.tools[5](seed_config)  # generate_seed_md
+        seed_result = self.tools[5](config.gardener_name)  # generate_seed_md
         logger.info(seed_result)
 
         # 6. Create launch.sh script
@@ -621,7 +613,7 @@ fi
         elif recovery == "fallback_https":
             pass  # Handled by clone_repo tool
         elif recovery == "regenerate_seed_md":
-            self.tools[5]({})  # generate_seed_md
+            self.tools[5]("gardener")  # generate_seed_md - uses default name
 
 
 # ============================================================================
