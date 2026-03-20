@@ -16,8 +16,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from strands import Agent
+from strands import Agent, hook
 from strands.models.anthropic import AnthropicModel
+from strands.types.events import AfterModelCallEvent, BeforeModelCallEvent
+from strands.types.models import ModelRetryStrategy
 
 from .agent import AgentWithMemory, AgentConfig
 from .harness import SkillLoader
@@ -160,9 +162,15 @@ Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agen
             system_prompt=self.system_prompt,
             model=self.model,
             tools=self._create_tools(),
+            retry_strategy=ModelRetryStrategy(
+                max_attempts=6,
+                initial_delay=4,
+                max_delay=240,
+            ),
         )
         self.agent = AgentWithMemory(config)
         self.agent.start_session({"type": "gardener_orchestrator"})
+        self._task_completion_hooks = []
 
     def _create_tools(self):
         """Create Gardener's tools for delegation and management."""
@@ -257,35 +265,56 @@ Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agen
             # Use teach-agent to learn and create new skill
             logger.info("Unknown task - invoking teach-agent")
             result = self.agent(f"Teach yourself how to: {signal.content}. Create necessary skills.")
-            return ActionResult(
+            action_result = ActionResult(
                 success=True,
                 output=str(result),
                 agent_used="teach-agent",
                 skill_created=signal.content.split()[0:3]
             )
+            # Fire task completion hooks
+            self._fire_task_completion_hooks(signal, action_result, True)
+            return action_result
 
         # Delegate to appropriate agent
         skill = self.skill_loader.load_skill(task_type)
         if not skill:
-            return ActionResult(
+            action_result = ActionResult(
                 success=False,
                 output=f"Agent for '{task_type}' not found",
                 agent_used=task_type,
             )
+            self._fire_task_completion_hooks(signal, action_result, False)
+            return action_result
 
         purpose = self.skill_loader.extract_purpose(skill["content"])
         agent = Agent(
             model=self.model,
             system_prompt=purpose,
             name=f"gardener-{task_type}",
+            retry_strategy=ModelRetryStrategy(
+                max_attempts=6,
+                initial_delay=4,
+                max_delay=240,
+            ),
         )
 
         result = agent(signal.content)
-        return ActionResult(
+        action_result = ActionResult(
             success=True,
             output=str(result),
             agent_used=task_type,
         )
+        # Fire task completion hooks
+        self._fire_task_completion_hooks(signal, action_result, True)
+        return action_result
+
+    def _fire_task_completion_hooks(self, signal: Signal, result: ActionResult, success: bool):
+        """Fire all registered task completion hooks."""
+        for hook_fn in self._task_completion_hooks:
+            try:
+                hook_fn(signal, result, success)
+            except Exception as e:
+                logger.error(f"Task completion hook failed: {e}")
 
     async def run_cycle(self):
         """Run one cycle of the Gardener loop."""
@@ -311,3 +340,40 @@ Be decisive. Make clear routing decisions. When in doubt, delegate to teach-agen
     def stop(self):
         """Stop the Gardener loop."""
         self._running = False
+
+    # ============================================================================
+    # Event Hooks
+    # ============================================================================
+
+    def register_task_completion_hook(self, hook_fn):
+        """Register a hook to be called when tasks complete.
+
+        Args:
+            hook_fn: Callable that receives (signal, result, success) args
+        """
+        self._task_completion_hooks.append(hook_fn)
+
+    @hook
+    def after_model_call(self, event: AfterModelCallEvent):
+        """Check task completion after model calls."""
+        if event.exception:
+            logger.warning(f"Model call failed: {event.exception}")
+            # Check if we should retry
+            if isinstance(event.exception, Exception):
+                event.retry = True
+                logger.info("Retrying model call...")
+        else:
+            # Task completed successfully
+            logger.info("Model call completed successfully")
+            # Fire task completion hooks
+            for hook_fn in self._task_completion_hooks:
+                try:
+                    hook_fn(event)
+                except Exception as e:
+                    logger.error(f"Task completion hook failed: {e}")
+
+    @hook
+    def before_model_call(self, event: BeforeModelCallEvent):
+        """Validate task before model calls."""
+        logger.debug(f"Preparing to process: {event.request_state}")
+        # Add validation logic here if needed
