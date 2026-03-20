@@ -52,8 +52,8 @@ def get_model_for_provider(provider: AIProvider, **kwargs) -> Any:
                 host_choice = input("   Choice [1]: ").strip() or "1"
 
                 if host_choice == "2":
-                    cloud_url = input("   Enter Ollama Cloud URL [https://cloud.ollama.com]: ").strip()
-                    host = cloud_url or "https://cloud.ollama.com"
+                    cloud_url = input("   Enter Ollama Cloud URL [https://ollama.com]: ").strip()
+                    host = cloud_url or "https://ollama.com"
                     api_key = input("   Enter OLLAMA_API_KEY (or press Enter to use env var): ").strip()
                     if api_key:
                         import os
@@ -89,8 +89,6 @@ class InputSource(Enum):
 
 class OutputChannel(Enum):
     GITHUB_PAGES = "github_pages"
-    SLACK = "slack"
-    EMAIL = "email"
     OBSIDIAN = "obsidian"
     CONSOLE = "console"
     WEBHOOK = "webhook"
@@ -127,16 +125,21 @@ def check_dependencies() -> bool:
 
 @dataclass
 class BootstrapConfig:
-    """Configuration for bootstrapping a new Gardener instance."""
+    """Configuration for bootstrapping a new Gardener instance.
+
+    Architecture notes:
+    - Gardener instances are ALWAYS siblings to openseed3 (not subdirectories)
+    - Memory is ALWAYS persistent (DuckDB file, never ephemeral)
+    - Skills are discovered at runtime from .claude/skills/ - no pre-loading needed
+    """
     gardener_name: str = "my-gardener"
     primary_focus: str = "multi-purpose"
     input_sources: List[InputSource] = field(default_factory=lambda: [InputSource.CLI])
     output_channels: List[OutputChannel] = field(default_factory=lambda: [OutputChannel.CONSOLE])
-    skills: List[str] = field(default_factory=lambda: ["gsd-2", "gh-cli", "teach-agent"])
-    memory_config: MemoryConfig = MemoryConfig.LIGHTWEIGHT
+    memory_config: MemoryConfig = MemoryConfig.FULL  # Always full persistent memory
     ai_provider: AIProvider = AIProvider.ANTHROPIC
-    target_path: Optional[Path] = None
-    source_repo: str = "jasondeland/openseed3"
+    target_path: Optional[Path] = None  # Defaults to sibling of openseed3
+    source_repo: str = "jaydeland/openseed3"  # Default source repo
     setup_ssh: bool = True
     skip_interview: bool = False
 
@@ -282,132 +285,105 @@ Please grant these permissions to continue.
 
         @tool
         def interview_user() -> dict:
-            """Interview user for Gardener configuration. Returns config dict."""
-            print("\n=== Gardener Configuration Interview ===\n")
+            """Get Gardener name from user. All other config uses sensible defaults."""
+            print("\n=== Gardener Setup ===\n")
 
-            # Gardener Name
-            print("1. What should your Gardener be named?")
-            print("   Suggestions: my-gardener, team-gardener, sdlc-gardener, research-gardener")
+            # Only ask for the Gardener name - everything else uses defaults
+            print("What should your Gardener be named?")
+            print("   (This determines the install directory: ../[name])")
             name = input("   Name [my-gardener]: ").strip() or "my-gardener"
 
-            # Primary Focus
-            print("\n2. What is your Gardener's primary focus?")
-            print("   [1] Software Development (gsd-2, gh-cli)")
-            print("   [2] Knowledge Management (obsidian)")
-            print("   [3] Content Extraction (web scraping)")
-            print("   [4] Dashboard/Analytics (openui-dashboard)")
-            print("   [5] Multi-purpose (all skills)")
-            focus_choice = input("   Choice [5]: ").strip() or "5"
-
-            focus_map = {
-                "1": "software-development",
-                "2": "knowledge-management",
-                "3": "content-extraction",
-                "4": "dashboard-analytics",
-                "5": "multi-purpose",
-            }
-            focus = focus_map.get(focus_choice, "multi-purpose")
-
-            # Input Sources
-            print("\n3. Which input sources should your Gardener poll?")
-            print("   [1] GitHub")
-            print("   [2] WhatsApp")
-            print("   [3] Discord")
-            print("   [4] CLI only")
-            print("   [5] RSS feeds")
-            print("   [6] Webhooks")
-            inputs = input("   Select (comma-separated, e.g., 1,4): ").strip()
-
-            input_map = {
-                "1": "github",
-                "2": "whatsapp",
-                "3": "discord",
-                "4": "cli",
-                "5": "rss",
-                "6": "webhook",
-            }
-            input_sources = [input_map.get(i.strip(), "cli") for i in inputs.split(",")] if inputs else ["cli"]
-
-            # Output Channels
-            print("\n4. Where should your Gardener publish results?")
-            print("   [1] GitHub Pages")
-            print("   [2] Slack")
-            print("   [3] Email")
-            print("   [4] Obsidian")
-            print("   [5] Console")
-            outputs = input("   Select (comma-separated): ").strip()
-
-            output_map = {
-                "1": "github_pages",
-                "2": "slack",
-                "3": "email",
-                "4": "obsidian",
-                "5": "console",
-            }
-            output_channels = [output_map.get(i.strip(), "console") for i in outputs.split(",")] if outputs else ["console"]
-
-            # Skills
-            print("\n5. Which skills should be pre-loaded?")
-            print("   Available: gsd-2, gh-cli, obsidian, teach-agent, openui-dashboard, debug, commit")
-            skills = input("   Skills [gsd-2,gh-cli,teach-agent]: ").strip() or "gsd-2,gh-cli,teach-agent"
-            skills_list = [s.strip() for s in skills.split(",")]
-
-            # Memory Config
-            print("\n6. How should your Gardener handle memory?")
-            print("   [1] Ephemeral (session-only)")
-            print("   [2] Lightweight (DuckDB local)")
-            print("   [3] Full (DuckDB + history + metrics)")
-            memory_choice = input("   Choice [2]: ").strip() or "2"
-
-            memory_map = {
-                "1": "ephemeral",
-                "2": "lightweight",
-                "3": "full",
-            }
-            memory = memory_map.get(memory_choice, "lightweight")
-
-            # Target Path
-            print("\n7. Where should your Gardener be installed?")
-            target = input(f"   Path [./{name}]: ").strip() or f"./{name}"
+            # All other config uses sensible defaults:
+            # - primary_focus: multi-purpose (all skills available)
+            # - input_sources: cli (can be extended later via seed.md)
+            # - output_channels: console (can be extended later)
+            # - memory_config: full (DuckDB persistent with history + metrics)
+            # - target_path: ../{name} (sibling directory)
 
             return {
                 "gardener_name": name,
-                "primary_focus": focus,
-                "input_sources": input_sources,
-                "output_channels": output_channels,
-                "skills": skills_list,
-                "memory_config": memory,
-                "target_path": target,
+                "primary_focus": "multi-purpose",
+                "input_sources": ["cli"],
+                "output_channels": ["console"],
+                "memory_config": "full",
+                "target_path": f"../{name}",
             }
 
         @tool
-        def generate_seed_md(config: dict) -> str:
-            """Generate seed.md from user configuration."""
+        def create_launch_script(target_path: str, gardener_name: str) -> str:
+            """Create launch.sh script for starting the Gardener instance."""
             from pathlib import Path
 
-            template = f"""# {config.get('gardener_name', 'my-gardener')} - Autonomous Gardener Instance
+            target = Path(target_path)
+            launch_script = target / "launch.sh"
+
+            script_content = f"""#!/bin/bash
+# Launch script for {gardener_name}
+# Starts the Gardener harness and Dashboard
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+echo "=== Starting {gardener_name} ==="
+
+# Activate virtual environment if it exists
+if [ -d ".venv" ]; then
+    echo "Activating virtual environment..."
+    source .venv/bin/activate
+else
+    echo "No virtual environment found. Creating..."
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+fi
+
+# Set environment variables
+export PYTHONPATH="$SCRIPT_DIR:$PYTHONPATH"
+
+# Install dependencies if needed
+if [ ! -f ".venv/.installed" ]; then
+    echo "Installing dependencies..."
+    pip install -r requirements.txt
+    touch .venv/.installed
+fi
+
+# Start the Dashboard and Gardener
+echo "Starting Dashboard and Gardener harness..."
+python -m thegardener.harness
+
+# If running with --daemon, start in background
+if [ "$1" = "--daemon" ]; then
+    echo "Running in daemon mode..."
+    nohup python -m thegardener.harness > gardener.log 2>&1 &
+    echo "Gardener started with PID $!"
+    echo "View logs with: tail -f gardener.log"
+else
+    # Interactive mode - run in foreground
+    python -m thegardener.harness
+fi
+"""
+
+            launch_script.write_text(script_content)
+            launch_script.chmod(0o755)  # Make executable
+
+            return f"Created launch.sh at {launch_script}"
+
+        @tool
+        def generate_seed_md(gardener_name: str) -> str:
+            """Generate seed.md with Gardener identity."""
+            from pathlib import Path
+
+            template = f"""# {gardener_name} - Autonomous Gardener Instance
 
 ## Identity
 
-You are {config.get('gardener_name', 'my-gardener')}, a {config.get('primary_focus', 'multi-purpose')} Gardener instance.
+You are {gardener_name}, an autonomous Gardener instance built on the Strands Agents SDK.
 
 ## Purpose
 
-{config.get('purpose', 'Autonomous multi-agent orchestrator for processing GitHub and WhatsApp inputs.')}
-
-## Configuration
-
-### Input Sources
-{', '.join(config.get('input_sources', ['cli']))}
-
-### Output Channels
-{', '.join(config.get('output_channels', ['console']))}
-
-### Enabled Skills
-{', '.join(config.get('skills', ['gsd-2', 'gh-cli', 'teach-agent']))}
-
-### Memory Settings
-{config.get('memory_config', 'lightweight')}
+Process inputs, classify tasks, and delegate to specialized agents. When encountering unknown tasks, invoke teach-agent to learn and create new skills.
 
 ## Decision Framework
 
@@ -422,16 +398,77 @@ You are {config.get('gardener_name', 'my-gardener')}, a {config.get('primary_foc
 
 ## Boot Sequence
 
-1. Load skills from .claude/skills/
-2. Initialize memory (DuckDB)
-3. Connect input sources
-4. Start polling loop
+1. Discover skills from .claude/skills/
+2. Initialize DuckDB memory (the Garden)
+3. Start Dashboard for human observability
+4. Run TheGardener polling loop
 5. Self-heal on errors
 """
 
-            target = Path(config.get('target_path', '.')) / 'seed.md'
+            target = Path(gardener_name).parent / gardener_name / 'seed.md'
             target.write_text(template)
             return f"Generated seed.md at {target}"
+
+        @tool
+        def create_launch_script(target_path: str, gardener_name: str) -> str:
+            """Create launch.sh script for starting the Gardener instance."""
+            from pathlib import Path
+
+            target = Path(target_path)
+            launch_script = target / "launch.sh"
+
+            script_content = f"""#!/bin/bash
+# Launch script for {gardener_name}
+# Starts the Gardener harness and Dashboard
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+echo "=== Starting {gardener_name} ==="
+
+# Activate virtual environment if it exists
+if [ -d ".venv" ]; then
+    echo "Activating virtual environment..."
+    source .venv/bin/activate
+else
+    echo "No virtual environment found. Creating..."
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+fi
+
+# Set environment variables
+export PYTHONPATH="$SCRIPT_DIR:$PYTHONPATH"
+
+# Install dependencies if needed
+if [ ! -f ".venv/.installed" ]; then
+    echo "Installing dependencies..."
+    pip install -r requirements.txt
+    touch .venv/.installed
+fi
+
+# Start the Dashboard and Gardener
+echo "Starting Dashboard and Gardener harness..."
+python -m thegardener.harness
+
+# If running with --daemon, start in background
+if [ "$1" = "--daemon" ]; then
+    echo "Running in daemon mode..."
+    nohup python -m thegardener.harness > gardener.log 2>&1 &
+    echo "Gardener started with PID $!"
+    echo "View logs with: tail -f gardener.log"
+else
+    # Interactive mode - run in foreground
+    python -m thegardener.harness
+fi
+"""
+
+            launch_script.write_text(script_content)
+            launch_script.chmod(0o755)  # Make executable
+
+            return f"Created launch.sh at {launch_script}"
 
         @tool
         def verify_setup(target_path: str) -> str:
@@ -444,6 +481,7 @@ You are {config.get('gardener_name', 'my-gardener')}, a {config.get('primary_foc
                 ((target / "seed.md").exists(), "seed.md exists"),
                 ((target / ".claude" / "skills").exists(), "Skills directory exists"),
                 ((target / "thegardener").exists(), "TheGardener core exists"),
+                ((target / "launch.sh").exists(), "launch.sh exists"),
             ]
 
             passed = sum(1 for check, _ in checks if check)
@@ -462,6 +500,7 @@ You are {config.get('gardener_name', 'my-gardener')}, a {config.get('primary_foc
             setup_ssh_key,
             interview_user,
             generate_seed_md,
+            create_launch_script,
             verify_setup,
         ]
 
@@ -515,8 +554,7 @@ You are {config.get('gardener_name', 'my-gardener')}, a {config.get('primary_foc
             primary_focus=interview_config.get("primary_focus", "multi-purpose"),
             input_sources=[InputSource(s) for s in interview_config.get("input_sources", ["cli"])],
             output_channels=[OutputChannel(c) for c in interview_config.get("output_channels", ["console"])],
-            skills=interview_config.get("skills", ["gsd-2", "gh-cli", "teach-agent"]),
-            memory_config=MemoryConfig(interview_config.get("memory_config", "lightweight")),
+            memory_config=MemoryConfig.FULL,  # Always full persistent memory
             target_path=Path(interview_config.get("target_path", "./my-gardener")).expanduser().resolve(),
         )
 
@@ -536,15 +574,18 @@ You are {config.get('gardener_name', 'my-gardener')}, a {config.get('primary_foc
             "primary_focus": config.primary_focus,
             "input_sources": [s.value for s in config.input_sources],
             "output_channels": [c.value for c in config.output_channels],
-            "skills": config.skills,
             "memory_config": config.memory_config.value,
             "target_path": str(target),
         }
         seed_result = self.tools[5](seed_config)  # generate_seed_md
         logger.info(seed_result)
 
-        # 6. Verify
-        verify_result = self.tools[6](str(target))  # verify_setup
+        # 6. Create launch.sh script
+        launch_result = self.tools[6](str(target), config.gardener_name)  # create_launch_script
+        logger.info(launch_result)
+
+        # 7. Verify
+        verify_result = self.tools[7](str(target))  # verify_setup
         logger.info(verify_result)
 
         return BootstrapResult(

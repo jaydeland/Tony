@@ -51,7 +51,14 @@ from thegardener.outputs import (
     DailyBlogOutput,
     ConsoleOutput,
 )
-from thegardener.dashboard.api import DashboardAPI
+
+# Dashboard is core but optional - only import if FastAPI is installed
+try:
+    from thegardener.dashboard.api import DashboardAPI
+    _DASHBOARD_AVAILABLE = True
+except ImportError:
+    DashboardAPI = None
+    _DASHBOARD_AVAILABLE = False
 
 __all__ = [
     # Core
@@ -79,6 +86,6 @@ __all__ = [
     "GitHubPagesOutput",
     "DailyBlogOutput",
     "ConsoleOutput",
-    # Dashboard
+    # Dashboard (available if FastAPI installed)
     "DashboardAPI",
 ]

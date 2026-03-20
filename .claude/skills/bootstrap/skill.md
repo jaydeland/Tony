@@ -1,477 +1,166 @@
 ---
 name: bootstrap
-description: Bootstrap new Gardener instances from the openseed3 template. Use this skill when setting up a new Gardener instance, cloning the seed repo, configuring SSH deploy keys, or interviewing users to create their seed.md. Triggers on "bootstrap", "new gardener", "create instance", "clone gardener", "setup seed", "initialize gardener".
-version: 2.0.0
-tags: [bootstrap, gardener, setup, clone, seed, ssh, onboarding]
+description: Bootstrap new Gardener instances from the openseed3 template. Use this skill when setting up a new Gardener instance, cloning the openseed3 repo, generating SSH deploy keys, and creating launch scripts. Triggers on "bootstrap", "new gardener", "setup gardener", "clone openseed3", "create gardener instance".
+version: 3.0.0
+tags: [bootstrap, setup, gardener, openseed3, ssh, deployment]
 authors: [jasondeland]
 inputs:
   gardener_name: "Name for the new Gardener instance"
-  target_path: "Destination directory for the clone"
-  repo_source: "Source repository (default: openseed3)"
-  ssh_key_path: "Path to SSH key for deploy"
-  seed_config: "User responses from seed.md interview"
+  ai_provider: "AI provider: anthropic, openai, or ollama"
+  source_repo: "Source repo to clone (default: jaydeland/openseed3)"
 outputs:
-  cloned_repo: "New Gardener instance repository"
-  ssh_deploy_key: "Configured SSH deploy key"
-  seed_md: "Completed seed.md with user configuration"
-  bootstrap_log: "Self-healing bootstrap progress log"
+  cloned_repo: "Cloned opotoseed3 repository at ../[gardener_name]"
+  ssh_key: "SSH deploy key at ~/.ssh/gardener-[repo]"
+  launch_script: "Executable launch.sh in the Gardener instance directory"
+  seed_md: "Minimal seed.md with Gardener identity"
 ---
 
-# Bootstrap - New Gardener Instance Setup
+# Bootstrap New Gardener Instances
 
-## Purpose
+> **Purpose**: Clone the openseed3 template, configure SSH access, and create a launch script for new Gardener instances.
 
-Bootstrap automates creating new Gardener instances from the openseed3 template. It handles:
-1. Cloning the seed repository to a new location
-2. Setting up SSH deploy keys for GitHub access
-3. Interviewing the user to configure their seed.md
-4. Self-healing to recover from common setup errors
+---
 
-## Self-Healing Loop
+## Architecture
 
-```python
-from thegardener import AgentHarness, AgentWithMemory, AgentConfig
+Gardener instances follow these conventions:
+- **Location**: Sibling directory to openseed3 (`../[gardener-name]`)
+- **Memory**: Always full DuckDB persistent (history + metrics)
+- **Skills**: Discovered at runtime from `.claude/skills/`
+- **Dashboard**: Always included (FastAPI + uvicorn + websockets)
 
-async def bootstrap_gardener():
-    try:
-        # 1. Get AI provider permissions
-        if not check_ai_permissions():
-            request_permissions()
+---
 
-        # 2. Create harness with shared DuckDB memory
-        harness = AgentHarness()
+## Bootstrap Flow
 
-        # 3. Start bootstrap agent with persistent memory
-        config = AgentConfig(
-            agent_id="bootstrap",
-            name="bootstrap-agent",
-            system_prompt=BOOTSTRAP_PROMPT,
-            model=harness._model,
-            memory_db_path="thegardener_memory.db",
-        )
-        agent = AgentWithMemory(config)
-        agent.start_session({"type": "bootstrap"})
+### 1. Clone Repository
 
-        # 4. Run with self-healing
-        result = await agent.run_with_retry(
-            max_attempts=3,
-            recovery_actions=[
-                "retry_permission_check",
-                "regenerate_ssh_key",
-                "fallback_to_https",
-            ]
-        )
+```bash
+# SSH (preferred)
+git clone git@github.com:jaydeland/openseed3.git ../[gardener-name]
 
-        # 5. Publish outputs
-        from thegardener.outputs import GitHubPagesOutput
-        pages = GitHubPagesOutput()
-        await pages.publish("bootstrap-log.md", result.log)
+# Fallback to HTTPS if SSH fails
+git clone https://github.com/jaydeland/openseed3.git ../[gardener-name]
 
-        # 6. Dashboard observability
-        # Dashboard available at http://localhost:8000
-        # GET /api/sessions - view bootstrap session
-        # GET /api/tasks - view task metrics
-
-        harness.shutdown()
-        return result
-
-    except BootstrapError as e:
-        # Self-healing: log and suggest recovery
-        agent.remember(f"Bootstrap failed: {e}", MemoryType.ERROR)
-        log_error(e)
-        return suggest_recovery(e)
+# Remove origin remote
+cd ../[gardener-name]
+git remote remove origin
 ```
 
-## User Interview Flow
+### 2. Generate SSH Deploy Key
 
-Use selection-style prompts with suggestions based on the user's Gardener description:
+```bash
+# Generate ed25519 key
+ssh-keygen -t ed25519 \
+  -f ~/.ssh/gardener-[repo-name] \
+  -N "" \
+  -C "gardener-deploy-[repo-name]"
 
-### Step 1: AI Provider Selection
-```
-Which AI Provider should your Gardener use?
-
-Select one:
-- [ ] Anthropic (Claude models) - Requires ANTHROPIC_API_KEY
-- [ ] OpenAI (GPT models) - Requires OPENAI_API_KEY
-- [ ] Ollama (local models) - No API key needed, runs locally
-
-Note: API keys can be set via environment variables or entered during setup.
+# Add to GitHub deploy keys
+gh ssh-key add ~/.ssh/gardener-[repo-name].pub --title "gardener-[repo-name]"
 ```
 
-### Step 2: Gardener Name
-```
-What should your Gardener be named?
+### 3. Create launch.sh
 
-Suggestions based on your use case:
-- If personal productivity: "my-gardener", "assistant-gardener"
-- If team dev: "team-gardener", "sdlc-gardener"
-- If research: "research-gardener", "knowledge-gardener"
+```bash
+#!/bin/bash
+# Launch script for [gardener-name]
 
-Or enter custom name: [_____________]
-```
+set -e
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
-### Step 2: Primary Focus
-```
-What is your Gardener's primary focus?
+echo "=== Starting [gardener-name] ==="
 
-Select one:
-- [ ] Software Development (gsd-2, gh-cli skills)
-- [ ] Knowledge Management (obsidian, research skills)
-- [ ] Content Extraction (web scraping, article extraction)
-- [ ] Dashboard/Analytics (openui-dashboard, metrics)
-- [ ] Multi-purpose (all skills enabled)
-- [ ] Custom (describe below)
+# Activate virtual environment
+if [ -d ".venv" ]; then
+    source .venv/bin/activate
+else
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+fi
 
-If custom, describe: [_____________]
-```
+export PYTHONPATH="$SCRIPT_DIR:$PYTHONPATH"
 
-### Step 3: Input Sources
-```
-Which input sources should your Gardener poll?
+# Start harness (foreground by default)
+python -m thegardener.harness
 
-Select all that apply:
-- [ ] GitHub (issues, PRs, projects)
-- [ ] WhatsApp (neonize integration)
-- [ ] Discord (discord.py bot)
-- [ ] CLI only (manual triggers)
-- [ ] RSS feeds (content monitoring)
-- [ ] Webhooks (custom integrations)
+# Daemon mode: python -m thegardener.harness &
 ```
 
-### Step 4: Output Channels
-```
-Where should your Gardener publish results?
+### 4. Generate seed.md
 
-Select all that apply:
-- [ ] GitHub Pages (docs, daily blog)
-- [ ] Slack posts
-- [ ] Email digests
-- [ ] Obsidian vault
-- [ ] Console/CLI only
-- [ ] Custom webhook
-```
-
-### Step 5: Skills to Include
-```
-Which skills should be pre-loaded?
-
-Available skills in openseed3:
-- gsd-2 (development automation)
-- gh-cli (GitHub operations)
-- obsidian (knowledge management)
-- teach-agent (skill creation)
-- openui-dashboard (dashboards)
-- debug (investigation)
-- commit (git operations)
-
-Select skills to include (comma-separated): [_____________]
-```
-
-### Step 6: Memory Configuration
-```
-How should your Gardener handle memory?
-
-Select one:
-- [ ] Ephemeral (session-only, no persistence)
-- [ ] Lightweight (DuckDB, local file)
-- [ ] Full (DuckDB + conversation history + metrics)
-- [ ] Custom configuration
-```
-
-## SSH Deploy Key Setup
-
-```python
-def setup_ssh_deploy_key(github_repo: str) -> str:
-    """Generate and add SSH deploy key for GitHub repo."""
-    import subprocess
-    from pathlib import Path
-
-    # Generate SSH key
-    ssh_key_path = Path.home() / ".ssh" / f"gardener-{github_repo.replace('/', '-')}"
-
-    subprocess.run([
-        "ssh-keygen", "-t", "ed25519",
-        "-f", str(ssh_key_path),
-        "-N", "",  # No passphrase
-        "-C", f"gardener-deploy-{github_repo}"
-    ])
-
-    # Add to GitHub deploy keys
-    gh_cmd = f"gh repo set-default {github_repo}"
-    subprocess.run(gh_cmd, shell=True)
-
-    # Upload public key as deploy key
-    public_key = (ssh_key_path.with_suffix(".pub")).read_text()
-
-    gh_deploy = f"""gh api \
-        POST /repos/{github_repo}/keys \
-        -f title='gardener-deploy' \
-        -f key='{public_key}' \
-        -f read_only=true"""
-
-    subprocess.run(gh_deploy, shell=True)
-
-    return str(ssh_key_path)
-```
-
-## Repository Clone
-
-```python
-def clone_seed_repo(source: str = "jasondeland/openseed3", target: str = None) -> Path:
-    """Clone openseed3 to new Gardener instance location."""
-    import subprocess
-    from pathlib import Path
-
-    if not target:
-        target = Path.cwd() / "my-gardener"
-
-    # Clone with SSH
-    ssh_url = f"git@github.com:{source}.git"
-    subprocess.run(["git", "clone", ssh_url, str(target)])
-
-    # Remove git remote
-    target_path = Path(target)
-    subprocess.run(["git", "remote", "remove", "origin"], cwd=target_path)
-
-    # Initialize new remote if user has repo
-    new_remote = input("Enter your new repo URL (or press Enter to skip): ")
-    if new_remote:
-        subprocess.run(["git", "remote", "add", "origin", new_remote], cwd=target_path)
-
-    return target_path
-```
-
-## seed.md Template
-
-Generate seed.md based on user interview responses:
+Minimal identity document only - configuration lives in the bootstrap skill:
 
 ```markdown
-# {{gardener_name}} - Autonomous Gardener Instance
+# [gardener-name] - Autonomous Gardener Instance
 
 ## Identity
 
-You are {{gardener_name}}, a {{primary_focus}} Gardener instance.
+You are [gardener-name], an autonomous Gardener instance built on the Strands Agents SDK.
 
 ## Purpose
 
-{{purpose_description}}
-
-## Configuration
-
-### Input Sources
-{{input_sources_list}}
-
-### Output Channels
-{{output_channels_list}}
-
-### Enabled Skills
-{{skills_list}}
-
-### Memory Settings
-{{memory_config}}
+Process inputs, classify tasks, and delegate to specialized agents. When encountering unknown tasks, invoke teach-agent to learn and create new skills.
 
 ## Decision Framework
 
 | Input Keywords | Agent |
 |---------------|-------|
-{{keyword_routing_table}}
-
-## Boot Sequence
-
-1. Load skills from .claude/skills/
-2. Initialize memory (DuckDB)
-3. Connect input sources
-4. Start polling loop
-5. Self-heal on errors
-
-## Self-Healing Rules
-
-- If skill not found: invoke teach-agent
-- If input fails: retry with backoff
-- If memory corrupt: rebuild from backups
-- If SSH key missing: regenerate
-
-## Metrics
-
-Track:
-- Tasks completed
-- Skills created
-- Memory accesses
-- Tool usage
+| obsidian, bookmark, note | obsidian |
+| fix, bug, issue, resolve | gsd-2 |
+| roadmap, plan, feature | gsd-2 |
+| pr, repo, workflow | gh-cli |
+| dashboard, metrics | openui-dashboard |
+| [unknown] | teach-agent |
 ```
+
+---
+
+## Usage
+
+```python
+from thegardener import AgentHarness
+
+# Create harness in the new Gardener instance
+harness = AgentHarness()
+
+# Run bootstrap
+bootstrap_agent = harness.get_or_create_agent("bootstrap")
+result = bootstrap_agent("Bootstrap new Gardener: my-gardener")
+```
+
+---
+
+## Configuration Defaults
+
+All configuration uses sensible defaults - only Gardener name is requested:
+
+| Setting | Default |
+|---------|---------|
+| Input Sources | CLI |
+| Output Channels | Console |
+| Memory Config | Full (DuckDB) |
+| AI Provider | Anthropic |
+| Source Repo | jaydeland/openseed3 |
+
+Users can customize post-bootstrap by editing `seed.md` or the bootstrap skill.
+
+---
 
 ## Error Recovery
 
-Common errors and self-healing actions:
+| Error | Recovery |
+|-------|----------|
+| SSH clone fails | Fallback to HTTPS |
+| SSH key exists | Reuse or regenerate with new name |
+| Permission denied | Re-request permissions |
+| seed.md invalid | Regenerate from defaults |
 
-| Error | Recovery Action |
-|-------|----------------|
-| Permission denied | Re-request AI provider permissions |
-| SSH key exists | Reuse existing key or regenerate with new name |
-| Git clone fails | Fallback to HTTPS clone |
-| seed.md invalid | Regenerate from interview cache |
-| Skill not found | Run teach-agent to create skill |
-| Memory DB corrupt | Restore from backup or reinitialize |
+---
 
-## Example Usage
+## Resources
 
-```python
-from thegardener import AgentHarness, AgentWithMemory, AgentConfig
-from thegardener.outputs import GitHubPagesOutput
-
-# Create harness with shared DuckDB memory
-harness = AgentHarness()
-
-# Create bootstrap agent with persistent memory
-config = AgentConfig(
-    agent_id="bootstrap",
-    name="bootstrap-agent",
-    system_prompt=BOOTSTRAP_PROMPT,
-    model=harness._model,
-    memory_db_path="thegardener_memory.db",
-)
-agent = AgentWithMemory(config)
-agent.start_session({"type": "bootstrap"})
-
-# Interactive bootstrap
-result = await agent.bootstrap(
-    mode="interactive",
-    interview=True,
-    setup_ssh=True,
-    clone_repo=True,
-)
-
-# Publish outputs
-pages = GitHubPagesOutput()
-await pages.publish("bootstrap-log.md", result.log)
-
-# View dashboard at http://localhost:8000
-# GET /api/sessions - view bootstrap session
-# GET /api/tasks - view task metrics
-
-harness.shutdown()
-```
-
-## Wrapper Script
-
-Create `bootstrap.py` in the gardener root:
-
-```python
-#!/usr/bin/env python3
-"""
-Bootstrap wrapper script for starting new Gardener instances.
-
-Usage:
-    python bootstrap.py              # Interactive mode
-    python bootstrap.py --config FILE  # Config file mode
-    python bootstrap.py --name NAME    # Quick setup with name
-"""
-
-import asyncio
-import argparse
-from pathlib import Path
-
-from thegardener import bootstrap_gardener
-
-async def main():
-    parser = argparse.ArgumentParser(description="Bootstrap new Gardener instance")
-    parser.add_argument("--name", help="Gardener name")
-    parser.add_argument("--config", help="Config file path")
-    parser.add_argument("--target", help="Target directory")
-    parser.add_argument("--skip-ssh", action="store_true", help="Skip SSH key setup")
-    parser.add_argument("--skip-interview", action="store_true", help="Skip user interview")
-
-    args = parser.parse_args()
-
-    result = await bootstrap_gardener(
-        name=args.name,
-        config_path=args.config,
-        target_path=args.target,
-        setup_ssh=not args.skip_ssh,
-        interview=not args.skip_interview,
-    )
-
-    print(f"Bootstrap complete: {result}")
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```
-
-## Dependencies
-
-- `strands-agents` - Core SDK
-- `gh` CLI - GitHub operations
-- `ssh-keygen` - SSH key generation
-- `git` - Repository operations
-- `duckdb` - Memory database
-- `pyyaml` - YAML frontmatter parsing
-
-## New Components (v2.0)
-
-### Dashboard API
-Real-time observability into bootstrap progress:
-- `GET /api/sessions` - View bootstrap session
-- `GET /api/tasks` - View task metrics
-- `GET /api/stats` - Aggregated stats
-
-### Outputs Module
-Publish bootstrap logs to GitHub Pages:
-```python
-from thegardener.outputs import GitHubPagesOutput
-pages = GitHubPagesOutput()
-await pages.publish("bootstrap-log.md", result.log)
-```
-
-## Self-Healing Agent
-
-The bootstrap agent is self-healing:
-
-```python
-class BootstrapAgent(AgentWithMemory):
-    """Self-healing bootstrap agent."""
-
-    async def run_with_retry(self, max_attempts: int = 3):
-        for attempt in range(max_attempts):
-            try:
-                return await self.bootstrap()
-            except BootstrapError as e:
-                self.remember(f"Bootstrap attempt {attempt + 1} failed: {e}", MemoryType.ERROR)
-
-                if attempt < max_attempts - 1:
-                    recovery = self.suggest_recovery(e)
-                    await self.apply_recovery(recovery)
-                else:
-                    raise
-
-        return None
-
-    def suggest_recovery(self, error: BootstrapError) -> RecoveryAction:
-        """Suggest recovery action based on error type."""
-        if "permission" in str(error).lower():
-            return RecoveryAction.REQUEST_PERMISSIONS
-        elif "ssh" in str(error).lower():
-            return RecoveryAction.REGENERATE_SSH_KEY
-        elif "git" in str(error).lower():
-            return RecoveryAction.FALLBACK_HTTPS
-        elif "seed" in str(error).lower():
-            return RecoveryAction.REGENERATE_SEED_MD
-
-        return RecoveryAction.RETRY
-```
-
-## Verification
-
-After bootstrap completes, verify:
-
-```python
-def verify_bootstrap(result: BootstrapResult) -> bool:
-    """Verify bootstrap succeeded."""
-    checks = [
-        result.cloned_repo.exists(),
-        (result.cloned_repo / "seed.md").exists(),
-        (result.cloned_repo / ".claude" / "skills").exists(),
-        result.ssh_key_path.exists() if result.ssh_key_path else True,
-    ]
-
-    return all(checks)
-```
+- [openseed3 Template](https://github.com/jaydeland/openseed3)
+- [TheGardener Documentation](../thegardener/README.md)

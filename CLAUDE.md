@@ -27,21 +27,32 @@ Option B - Manual Setup:
 - `plant.sh` → Checks system deps, sets up venv, installs provider packages
 - `bootstrap.py` → Script handles provider setup only, agent handles everything else
 - **Agent-driven**: The bootstrap agent handles:
-  - User interview with selection-style prompts (7 questions)
   - Repository cloning (SSH with HTTPS fallback)
   - SSH deploy key setup
-  - seed.md generation
+  - launch.sh script generation
+  - seed.md generation (identity only)
   - Self-healing on errors (retry, fallback, recover)
 
 **Script vs Agent Responsibilities:**
 | Script | Agent |
 |--------|-------|
-| Check system deps (gh, git, ssh-keygen) | Run user interview |
-| Setup venv | Clone repository |
-| Install provider package | Setup SSH deploy key |
-| Get API key | Generate seed.md |
+| Check system deps (gh, git, ssh-keygen) | Clone repository |
+| Setup venv | Setup SSH deploy key |
+| Install provider package | Create launch.sh |
+| Get AI provider permission | Generate seed.md |
 | Create agent instance | Verify setup |
 | | Self-heal on errors |
+
+**Separation of Concerns:**
+
+| seed.md | bootstrap skill |
+|---------|-----------------|
+| Gardener identity | Configuration defaults |
+| Purpose statement | Setup flow (clone, SSH, launch) |
+| Decision framework | Error recovery table |
+| Boot sequence | Usage examples |
+
+The bootstrap skill contains all configuration logic and can be updated independently of Gardener instances. The seed.md is the Gardener's "soul" - its identity and purpose only.
 
 ---
 
