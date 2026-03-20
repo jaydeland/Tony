@@ -392,6 +392,17 @@ logging.basicConfig(format="%(levelname)s | %(name)s | %(message)s")
 
 ## Resources
 
+### Local API Reference
+- **[API-REF.md](./API-REF.md)** — Complete API reference for Strands Agents SDK v1.31 including:
+  - Core Agent API (`Agent`, `AgentWithMemory`, `AgentHarness`, `AgentConfig`)
+  - Model Providers (`AnthropicModel`, `OpenAIModel`, `OllamaModel`, `BedrockModel`, `LiteLLMModel`)
+  - Multi-Agent Patterns (Sequential, Graph, Swarm, Agents-as-Tools)
+  - Tool System (`@tool` decorator, `ToolContext`, built-in tools)
+  - Types & Events (Event types, `GraphState`, `Status` enum)
+  - Utilities (Debug logging, hooks, metrics)
+  - Error handling and best practices
+
+### External Documentation
 - [Official Documentation](https://strandsagents.com/docs/)
 - [Quickstart Guide](https://strandsagents.com/docs/user-guide/quickstart/)
 - [Multi-Agent Patterns](https://strandsagents.com/docs/user-guide/concepts/multi-agent/multi-agent-patterns/)

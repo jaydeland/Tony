@@ -17,11 +17,31 @@ Option B - Manual Setup:
 3. The harness loads the seed and configures the agent accordingly
 
 **Key Components:**
-- **Bootstrap** (`thegardener/bootstrap.py`) - Self-healing script that clones repo, sets up SSH, interviews user, generates seed.md
+- **Bootstrap** (`thegardener/bootstrap.py`) - Sets up Python env and AI provider, then launches bootstrap agent to handle clone/SSH/interview/seed generation
 - **Harness** (`thegardener/harness.py`) - Runtime that launches all agents with proper context
 - **Seed Template** (`seed-template.md`) - Blueprint for defining new agent instances
 - **Skills** (`.claude/skills/`) - Reusable capabilities that agents can load
 - **Base Code** (`thegardener/`) - Core orchestrator, agent memory, and input handling
+
+**Bootstrap Architecture:**
+- `plant.sh` → Checks system deps, sets up venv, installs provider packages
+- `bootstrap.py` → Script handles provider setup only, agent handles everything else
+- **Agent-driven**: The bootstrap agent handles:
+  - User interview with selection-style prompts (7 questions)
+  - Repository cloning (SSH with HTTPS fallback)
+  - SSH deploy key setup
+  - seed.md generation
+  - Self-healing on errors (retry, fallback, recover)
+
+**Script vs Agent Responsibilities:**
+| Script | Agent |
+|--------|-------|
+| Check system deps (gh, git, ssh-keygen) | Run user interview |
+| Setup venv | Clone repository |
+| Install provider package | Setup SSH deploy key |
+| Get API key | Generate seed.md |
+| Create agent instance | Verify setup |
+| | Self-heal on errors |
 
 ---
 
@@ -207,13 +227,52 @@ tool_usage (
 
 Any skill in `.claude/skills/[name]/skill.md` can become an agent:
 
-| Skill | Agent Role |
-|-------|------------|
-| `teach-agent` | Creates new skills via self-teaching |
-| `gsd-2` | Development automation |
-| `gh-cli` | GitHub operations |
-| `obsidian` | Obsidian vault management |
-| `openui-dashboard` | Dashboard generation |
+### Complete Skills Catalog
+
+| Skill | File Path | Agent Role | Triggers |
+|-------|-----------|------------|----------|
+| `bootstrap` | `.claude/skills/bootstrap/skill.md` | Bootstrap new Gardener instances | "bootstrap", "new gardener", "create instance", "clone gardener", "setup seed", "initialize gardener" |
+| `gsd-2` | `.claude/skills/gsd-2/skill.md` | Full-stack development automation | "gsd", "implement", "feature", "build", "create", "refactor", "add", "update" |
+| `gh-cli` | `.claude/skills/gh-cli/skill.md` | GitHub operations via gh CLI | "gh", "github cli", "create pr", "create issue", "repo", "workflow" |
+| `obsidian` | `.claude/skills/obsidian/skill.md` | Obsidian vault management | "obsidian", "bookmark", "note", "vault", "knowledge base" |
+| `teach-agent` | `.claude/skills/teach-agent/skill.md` | Create new skills via self-teaching | "teach", "learn", "new skill", "create skill", "unknown task" |
+| `thegardener` | `.claude/skills/thegardener/skill.md` | Multi-agent orchestrator system | "thegardener", "orchestrator", "multi-agent", "harness", "agent loop" |
+| `strands-multi-agent` | `.claude/skills/strands-multi-agent/skill.md` | Strands SDK multi-agent patterns | "sequential", "graph", "swarm", "agents-as-tools", "strands orchestration" |
+| `llm-providers` | `.claude/skills/llm-providers/skill.md` | Configure LLM providers (OpenAI, Anthropic, Ollama) | "llm provider", "openai model", "anthropic model", "ollama model", "change model", "add provider" |
+| `discord` | `.claude/skills/discord/skill.md` | Discord bot development | "discord", "discord bot", "discord.py", "guild", "discord event" |
+| `neonize-whatsapp` | `.claude/skills/neonize-whatsapp/skill.md` | WhatsApp bot automation | "whatsapp", "neonize", "whatsapp bot", "message bot" |
+| `browser-agent` | `.claude/skills/browser-agent/skill.md` | Browser automation via Vercel SDK | "browser", "web automation", "scrape", "browser agent", "vercel browser" |
+| `openui-dashboard` | `.claude/skills/openui-dashboard/skill.md` | Dashboard UI generation | "dashboard", "chart", "metrics", "openui", "ui dashboard" |
+| `db` | `.claude/skills/db/skill.md` | DuckDB database operations | "duckdb", "database", "db query", "sql", "data analysis" |
+
+### Skill Categories
+
+**Core Gardener Skills:**
+- `bootstrap` - Initial setup and onboarding
+- `thegardener` - Multi-agent orchestration
+- `teach-agent` - Skill creation and learning
+
+**Development Skills:**
+- `gsd-2` - General software development
+- `gh-cli` - GitHub operations
+- `strands-multi-agent` - Agent orchestration patterns
+
+**Input/Output Skills:**
+- `neonize-whatsapp` - WhatsApp input handling
+- `discord` - Discord input handling
+- `openui-dashboard` - Dashboard output generation
+
+**Knowledge & Memory Skills:**
+- `obsidian` - Knowledge base management
+- `db` - Persistent data storage
+
+**Model & Tool Skills:**
+- `llm-providers` - LLM provider configuration
+- `browser-agent` - Web browsing and extraction
+
+### Strands SDK Maintenance Note
+
+The `.claude/skills/strands-multi-agent/skill.md` includes a local API reference (`.claude/skills/strands-multi-agent/API-REF.md`) for Strands Agents SDK v1.31. **When updating the Strands Python SDK version in `requirements.txt`, you must also update `API-REF.md`** to keep API signatures in sync. Update the version header and verify all method signatures match the new SDK version.
 
 ## TheGardener Loop
 

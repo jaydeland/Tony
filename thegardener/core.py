@@ -16,10 +16,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from strands import Agent, hook
+from strands import Agent, ModelRetryStrategy
+from strands.hooks import AfterModelCallEvent, BeforeModelCallEvent
 from strands.models.anthropic import AnthropicModel
-from strands.types.events import AfterModelCallEvent, BeforeModelCallEvent
-from strands.types.models import ModelRetryStrategy
+from strands.plugins.decorator import hook
 
 from .agent import AgentWithMemory, AgentConfig
 from .harness import SkillLoader

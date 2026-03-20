@@ -11,9 +11,9 @@ inputs:
   output_format: "Skill file, code implementation, or documentation"
 outputs:
   research_summary: "Synthesized findings from WebSearch/WebFetch/GitHub search"
-  skill_file: "New SKILL.md with synopsis, trigger, implementation, examples"
+  skill_file: "New SKILL.md with YAML frontmatter (name, description, version), synopsis, trigger, implementation, examples"
   implementation_code: "Code implementation following discovered patterns"
-  validation_result: "Verification that the new skill/implementation works"
+  validation_result: "Verification that the new skill/implementation works with proper frontmatter"
 ---
 
 # Teach-Agent Skill
@@ -119,6 +119,19 @@ After research, the agent understands:
 The agent would create a skill like:
 
 ```markdown
+---
+name: discord-notify
+description: This skill should be used when the user asks to "send a message to Discord", "notify Discord channel", "Discord webhook", or "Discord bot message". Sends notifications to Discord channels via webhooks or bot API.
+version: 1.0.0
+tags: [discord, webhook, notifications, bot]
+authors: [agent]
+inputs:
+  message: "Message content to send"
+  channel_id: "Target Discord channel ID"
+outputs:
+  result: "Success/failure status of the notification"
+---
+
 # Discord-Notify Skill
 
 ## Synopsis
@@ -134,6 +147,8 @@ Sends notifications to Discord channels via webhooks or bot API.
 
 ### Validation Phase
 - Verify the skill file is valid markdown
+- Verify the skill has **YAML frontmatter** with `name`, `description`, and `version`
+- Verify the description uses third person ("This skill should be used when...")
 - Verify the skill has required sections (synopsis, trigger, implementation)
 - Verify the implementation follows the codebase patterns
 
@@ -148,6 +163,18 @@ Sends notifications to Discord channels via webhooks or bot API.
 ## Skill File Template
 
 ```markdown
+---
+name: [skill-name]
+description: This skill should be used when the user asks to "[trigger phrase 1]", "[trigger phrase 2]", "[trigger phrase 3]". [What this skill enables - one clear sentence].
+version: 1.0.0
+tags: [tag1, tag2, tag3]
+authors: [author-name]
+inputs:
+  input_name: "Description of expected input"
+outputs:
+  output_name: "Description of expected output"
+---
+
 # [Skill-Name]
 
 ## Synopsis
@@ -163,6 +190,14 @@ Sends notifications to Discord channels via webhooks or bot API.
 ## Examples
 [Usage examples showing input/output]
 ```
+
+**Frontmatter Requirements:**
+- `name` (required): The skill identifier, kebab-case (e.g., `discord-bot`)
+- `description` (required): Third-person description with specific trigger phrases. Use "This skill should be used when the user asks to..."
+- `version` (required): Semantic version (e.g., `1.0.0`)
+- `tags` (optional): Keywords for categorization
+- `authors` (optional): List of authors
+- `inputs`/`outputs` (optional): Define expected inputs and outputs
 
 ## Related Skills
 
