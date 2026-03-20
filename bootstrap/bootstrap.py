@@ -631,6 +631,13 @@ cd "$SCRIPT_DIR"
 
 echo "=== Starting {gardener_name} ==="
 
+# Verify requirements.txt exists
+if [ ! -f "$SCRIPT_DIR/requirements.txt" ]; then
+    echo "ERROR: requirements.txt not found in $SCRIPT_DIR"
+    echo "Make sure you cloned the full repository."
+    exit 1
+fi
+
 # Activate virtual environment if it exists
 if [ -d ".venv" ]; then
     echo "Activating virtual environment..."
@@ -639,7 +646,7 @@ else
     echo "No virtual environment found. Creating..."
     python3 -m venv .venv
     source .venv/bin/activate
-    pip install -r requirements.txt
+    pip install -r "$SCRIPT_DIR/requirements.txt"
 fi
 
 # Set environment variables
@@ -648,7 +655,7 @@ export PYTHONPATH="$SCRIPT_DIR:$PYTHONPATH"
 # Install dependencies if needed
 if [ ! -f ".venv/.installed" ]; then
     echo "Installing dependencies..."
-    pip install -r requirements.txt
+    pip install -r "$SCRIPT_DIR/requirements.txt"
     touch .venv/.installed
 fi
 
