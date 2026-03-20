@@ -4,12 +4,10 @@ Bootstrap wrapper script for starting new Gardener instances.
 
 Architecture:
 - Script: Sets up Python env, installs AI provider package, gets API key
-- Agent: Runs full user interview, clones repo, setups SSH, generates seed.md
+- Agent: Interviews user for Gardener name, clones repo, setups SSH, generates seed.md
 
 Usage:
-    python bootstrap.py              # Interactive mode (agent-driven)
-    python bootstrap.py --provider anthropic  # Quick setup with provider
-    python bootstrap.py --config FILE  # Config file mode
+    python bootstrap.py              # Interactive mode (script + agent)
 """
 
 import asyncio
@@ -41,28 +39,9 @@ def get_model_for_provider(provider: AIProvider, **kwargs) -> Any:
     elif provider == AIProvider.OLLAMA:
         try:
             from strands.models.ollama import OllamaModel
-
-            # Ollama requires host parameter - default to local, allow override
             host = kwargs.pop('host', None)
             if not host:
-                # Prompt user for host preference
-                print("\n   Ollama Configuration:")
-                print("   [1] Local server (http://localhost:11434)")
-                print("   [2] Ollama Cloud endpoint")
-                host_choice = input("   Choice [1]: ").strip() or "1"
-
-                if host_choice == "2":
-                    cloud_url = input("   Enter Ollama Cloud URL [https://ollama.com]: ").strip()
-                    host = cloud_url or "https://ollama.com"
-                    api_key = input("   Enter OLLAMA_API_KEY (or press Enter to use env var): ").strip()
-                    if api_key:
-                        import os
-                        os.environ["OLLAMA_API_KEY"] = api_key
-                    # Ollama Cloud uses additional_args for auth
-                    kwargs['additional_args'] = {"api_key": os.environ.get("OLLAMA_API_KEY")}
-                else:
-                    host = "http://localhost:11434"
-
+                host = "http://localhost:11434"
             return OllamaModel(host=host, **kwargs)
         except ImportError as e:
             logger.error(f"Ollama model not available. Install with: pip install strands-agents[ollama]")
@@ -160,12 +139,16 @@ class BootstrapResult:
 
 BOOTSTRAP_PROMPT = """You are the Bootstrap Agent, responsible for setting up new Gardener instances.
 
+The script already handled:
+- Python environment setup (venv, install requirements.txt)
+- AI provider selection and API key configuration
+
 Your role:
-1. Request AI provider permissions if needed
-2. Interview the user to understand their Gardener needs
-3. Clone the openseed3 repository to a new location
-4. Set up SSH deploy keys for GitHub access
-5. Generate a customized seed.md based on user responses
+1. Interview the user for their Gardener name
+2. Clone the openseed3 repository to ../[name]
+3. Set up SSH deploy keys for GitHub access
+4. Generate a customized seed.md with Gardener identity
+5. Create launch.sh script for starting the Gardener
 6. Self-heal on errors (retry, fallback, recover)
 
 You are SELF-HEALING - if something fails, you automatically retry with recovery actions.
@@ -174,8 +157,7 @@ Common recovery actions:
 - Permission denied → Re-request permissions
 - SSH key exists → Reuse or regenerate with new name
 - Git clone fails → Fallback to HTTPS
-- seed.md invalid → Regenerate from interview cache
-- Skill not found → Invoke teach-agent to create skill
+- seed.md invalid → Regenerate from defaults
 
 Be decisive. Ask clear questions. Make the setup process smooth."""
 
@@ -285,10 +267,12 @@ Please grant these permissions to continue.
 
         @tool
         def interview_user() -> dict:
-            """Get Gardener name from user. All other config uses sensible defaults."""
+            """Get Gardener name from user. Script already handled provider setup."""
             print("\n=== Gardener Setup ===\n")
 
-            # Only ask for the Gardener name - everything else uses defaults
+            # Script already handled provider selection and API key setup
+            # Agent only needs to get the Gardener name
+
             print("What should your Gardener be named?")
             print("   (This determines the install directory: ../[name])")
             name = input("   Name [my-gardener]: ").strip() or "my-gardener"
@@ -617,11 +601,32 @@ fi
 
 
 # ============================================================================
-# Interactive Interview
+# Environment Setup (Script responsibility)
 # ============================================================================
 
-async def run_interview() -> AIProvider:
-    """Run interactive AI provider selection. Script only handles provider setup."""
+def setup_environment():
+    """Setup Python environment and install dependencies. Script only handles this."""
+    import subprocess
+    import sys
+
+    print("\n=== Setting Up Environment ===\n")
+
+    # Check for virtual environment
+    venv_path = Path(".venv")
+    if not venv_path.exists():
+        print("Creating virtual environment...")
+        subprocess.run([sys.executable, "-m", "venv", ".venv"], check=True)
+        print("✓ Virtual environment created")
+
+    # Install requirements
+    print("Installing dependencies from requirements.txt...")
+    pip_path = venv_path / "bin" / "pip" if sys.platform != "win32" else venv_path / "Scripts" / "pip.exe"
+    subprocess.run([str(pip_path), "install", "-r", "requirements.txt"], check=True)
+    print("✓ Dependencies installed")
+
+
+def select_provider() -> AIProvider:
+    """Script handles AI provider selection and API key setup, then hands off."""
     print("\n=== AI Provider Selection ===\n")
 
     print("Which AI Provider should your Gardener use?")
@@ -638,13 +643,13 @@ async def run_interview() -> AIProvider:
 
     if provider_choice not in provider_map:
         print(f"\n   ✗ Invalid choice '{provider_choice}'. Please enter 1, 2, or 3.")
-        print("   Note: Ollama supports both local servers and Ollama Cloud endpoints.")
-        return await run_interview()  # Retry
+        return select_provider()  # Retry
 
     provider = provider_map[provider_choice]
+    print(f"\n   Selected: {provider.value}")
 
     # Auto-install provider package
-    print(f"\n   Configuring {provider.value} provider...")
+    print(f"   Installing {provider.value} provider...")
     import subprocess
     install_cmd = {
         AIProvider.ANTHROPIC: ["pip", "install", "strands-agents[anthropic]"],
@@ -673,9 +678,17 @@ async def run_interview() -> AIProvider:
         if api_key:
             import os
             os.environ["OPENAI_API_KEY"] = api_key
-    # Ollama doesn't need API key for local, optional for cloud
+    elif provider == AIProvider.OLLAMA:
+        print("   [1] Local server (http://localhost:11434)")
+        print("   [2] Ollama Cloud endpoint")
+        host_choice = input("   Choice [1]: ").strip() or "1"
+        if host_choice == "2":
+            cloud_url = input("   Enter Ollama Cloud URL [https://ollama.com]: ").strip()
+            if cloud_url:
+                import os
+                os.environ["OLLAMA_HOST"] = cloud_url
 
-    print("\n   ✓ Provider setup complete. Bootstrap agent will handle the rest.")
+    print(f"\n✓ Provider setup complete. Handing off to Bootstrap Agent...\n")
     return provider
 
 
@@ -685,49 +698,33 @@ async def run_interview() -> AIProvider:
 
 async def main():
     parser = argparse.ArgumentParser(description="Bootstrap new Gardener instance")
-    parser.add_argument("--name", help="Gardener name")
-    parser.add_argument("--config", help="Config file path (JSON)")
-    parser.add_argument("--target", help="Target directory")
+    parser.add_argument("--source", default="jaydeland/openseed3", help="Source repo")
     parser.add_argument("--skip-ssh", action="store_true", help="Skip SSH key setup")
-    parser.add_argument("--skip-interview", action="store_true", help="Skip user interview")
-    parser.add_argument("--source", default="jasondeland/openseed3", help="Source repo")
-    parser.add_argument("--provider", choices=["anthropic", "openai", "ollama"],
-                        help="AI Provider: anthropic, openai, or ollama (ollama supports local or cloud)")
 
     args = parser.parse_args()
 
-    # Check dependencies first
+    # Script: Setup environment + provider selection
+    setup_environment()
+    provider = select_provider()
+
+    # Check system dependencies
     if not check_dependencies():
-        print("\n✗ Missing required dependencies")
+        print("\n✗ Missing required system dependencies")
         print("  Please install: gh CLI, git, ssh-keygen")
         sys.exit(1)
 
-    # Script handles provider selection only
-    if args.provider:
-        provider = AIProvider(args.provider)
-    elif args.skip_interview or args.config:
-        provider = AIProvider.ANTHROPIC  # Default
-    else:
-        provider = await run_interview()
+    # Agent: Handles user interview + all bootstrap operations
+    print("=== Bootstrap Agent Starting ===\n")
 
-    # Create bootstrap agent
+    # Create agent with selected provider
     try:
         model = get_model_for_provider(provider)
         agent = BootstrapAgent(model=model)
     except ImportError as e:
-        print(f"\n✗ Missing Python dependencies:")
+        print(f"\n✗ Failed to load {provider.value} model")
         print(f"  {e}")
-        print("\nInstall the required package:")
-        if provider == AIProvider.ANTHROPIC:
-            print("  pip install anthropic")
-        elif provider == AIProvider.OPENAI:
-            print("  pip install strands-models-openai")
-        elif provider == AIProvider.OLLAMA:
-            print("  pip install strands-agents[ollama]")
         sys.exit(1)
 
-    # Agent handles full bootstrap (interview + operations)
-    print(f"\n=== Starting Bootstrap Agent ===\n")
     result = await agent.run_with_retry()
 
     if result.success:
