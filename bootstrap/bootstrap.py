@@ -3,8 +3,8 @@
 Bootstrap wrapper script for starting new Gardener instances.
 
 Architecture:
-- Script: Sets up Python env, installs AI provider package, gets API key
-- Agent: Interviews user for Gardener name, clones repo, setups SSH, generates seed.md
+- Script: Sets up Python env, installs AI provider package, gets API key, conducts user interview
+- Agent: Clones repo, sets up SSH, generates seed.md, creates launch.sh
 
 Usage:
     python bootstrap.py              # Interactive mode (script + agent)
@@ -49,6 +49,9 @@ def get_model_for_provider(provider: AIProvider, **kwargs) -> Any:
     else:  # ANTHROPIC
         try:
             from strands.models.anthropic import AnthropicModel
+            # Ensure required parameters
+            kwargs.setdefault('max_tokens', 4096)
+            kwargs.setdefault('model_id', 'claude-sonnet-4-20250514')
             return AnthropicModel(**kwargs)
         except ImportError as e:
             logger.error(f"Anthropic model not available. Install with: pip install anthropic")
@@ -142,14 +145,14 @@ BOOTSTRAP_PROMPT = """You are the Bootstrap Agent, responsible for setting up ne
 The script already handled:
 - Python environment setup (venv, install requirements.txt)
 - AI provider selection and API key configuration
+- User interview (Gardener name, purpose, input sources, output channels)
 
 Your role:
-1. Interview the user for their Gardener name
-2. Clone the openseed3 repository to ../[name]
-3. Set up SSH deploy keys for GitHub access
-4. Generate a customized seed.md with Gardener identity
-5. Create launch.sh script for starting the Gardener
-6. Self-heal on errors (retry, fallback, recover)
+1. Clone the openseed3 repository to ../[name]
+2. Set up SSH deploy keys for GitHub access
+3. Generate a customized seed.md with Gardener identity from interview data
+4. Create launch.sh script for starting the Gardener
+5. Self-heal on errors (retry, fallback, recover)
 
 You are SELF-HEALING - if something fails, you automatically retry with recovery actions.
 
@@ -159,15 +162,23 @@ Common recovery actions:
 - Git clone fails → Fallback to HTTPS
 - seed.md invalid → Regenerate from defaults
 
-Be decisive. Ask clear questions. Make the setup process smooth."""
+Be decisive. Make the setup process smooth."""
 
 
 class BootstrapAgent:
-    """Self-healing bootstrap agent for new Gardener instances."""
+    """Self-healing bootstrap agent for new Gardener instances.
+
+    Note: The script handles the user interview directly (via input()), then passes
+    the result to the agent via the store_gardener_name tool. This pattern is used
+    because BidiAgent requires BidiNovaSonicModel (audio streaming only), and regular
+    Agent models don't support mid-execution user prompting.
+    """
 
     def __init__(self, model=None):
         self.model = model or AnthropicModel()
         self.tools = self._create_tools()
+
+        # Use regular Agent - BidiAgent requires BidiNovaSonicModel (audio streaming only)
         self.agent = Agent(
             model=self.model,
             system_prompt=BOOTSTRAP_PROMPT,
@@ -266,127 +277,335 @@ Please grant these permissions to continue.
             return f"Key generation failed: {result.stderr}"
 
         @tool
-        def interview_user() -> dict:
-            """Get Gardener name from user. Script already handled provider setup."""
-            print("\n=== Gardener Setup ===\n")
-
-            # Script already handled provider selection and API key setup
-            # Agent only needs to get the Gardener name
-
-            print("What should your Gardener be named?")
-            print("   (This determines the install directory: ../[name])")
-            name = input("   Name [my-gardener]: ").strip() or "my-gardener"
-
-            # All other config uses sensible defaults:
-            # - primary_focus: multi-purpose (all skills available)
-            # - input_sources: cli (can be extended later via seed.md)
-            # - output_channels: console (can be extended later)
-            # - memory_config: full (DuckDB persistent with history + metrics)
-            # - target_path: ../{name} (sibling directory)
-
-            return {
-                "gardener_name": name,
-                "primary_focus": "multi-purpose",
-                "input_sources": ["cli"],
-                "output_channels": ["console"],
-                "memory_config": "full",
-                "target_path": f"../{name}",
-            }
+        def store_gardener_name(name: str) -> str:
+            """Store the Gardener name provided by the user during the interview."""
+            return f"Gardener name set to: {name}. Target path will be: ../{name}"
 
         @tool
-        def create_launch_script(target_path: str, gardener_name: str) -> str:
-            """Create launch.sh script for starting the Gardener instance."""
+        def generate_seed_md(gardener_name: str, target_path: str, purpose: str = "multi-purpose", input_sources: list = None, output_channels: list = None, additional_skills: str = "") -> str:
+            """Generate seed.md with Gardener identity from interview data."""
             from pathlib import Path
+            from datetime import datetime
 
-            target = Path(target_path)
-            launch_script = target / "launch.sh"
+            input_sources = input_sources or ["GitHub"]
+            output_channels = output_channels or ["GitHub Pages"]
 
-            script_content = f"""#!/bin/bash
-# Launch script for {gardener_name}
-# Starts the Gardener harness and Dashboard
+            # Build input agent config
+            input_agents = []
+            for inp in input_sources:
+                if "GitHub" in inp:
+                    input_agents.append("  - github  # SDLC (issues, PRs, projects)")
+                elif "WhatsApp" in inp:
+                    input_agents.append("  - whatsapp  # Via Neonize")
+                elif "Discord" in inp:
+                    input_agents.append("  - discord  # Via discord.py")
+            input_agents_str = "\n".join(input_agents) if input_agents else "  - github  # Always enabled"
 
-set -e
+            # Build output agent config
+            output_agents = [
+                "  - github  # Commits, PRs, issue updates",
+                "  - blog    # Daily summaries to GitHub Pages"
+            ]
+            output_agents_str = "\n".join(output_agents)
 
-SCRIPT_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
-cd "$SCRIPT_DIR"
-
-echo "=== Starting {gardener_name} ==="
-
-# Activate virtual environment if it exists
-if [ -d ".venv" ]; then
-    echo "Activating virtual environment..."
-    source .venv/bin/activate
-else
-    echo "No virtual environment found. Creating..."
-    python3 -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements.txt
-fi
-
-# Set environment variables
-export PYTHONPATH="$SCRIPT_DIR:$PYTHONPATH"
-
-# Install dependencies if needed
-if [ ! -f ".venv/.installed" ]; then
-    echo "Installing dependencies..."
-    pip install -r requirements.txt
-    touch .venv/.installed
-fi
-
-# Start the Dashboard and Gardener
-echo "Starting Dashboard and Gardener harness..."
-python -m thegardener.harness
-
-# If running with --daemon, start in background
-if [ "$1" = "--daemon" ]; then
-    echo "Running in daemon mode..."
-    nohup python -m thegardener.harness > gardener.log 2>&1 &
-    echo "Gardener started with PID $!"
-    echo "View logs with: tail -f gardener.log"
-else
-    # Interactive mode - run in foreground
-    python -m thegardener.harness
-fi
+            # Build additional skills section if provided
+            skills_section = ""
+            if additional_skills:
+                skills_section = f"""
+  - custom    # {additional_skills}
 """
 
-            launch_script.write_text(script_content)
-            launch_script.chmod(0o755)  # Make executable
+            today = datetime.now().strftime("%Y-%m-%d")
+            repo_name = f"jaydeland/{gardener_name}"
 
-            return f"Created launch.sh at {launch_script}"
+            template = f"""# {gardener_name} — Seed Constitution
 
-        @tool
-        def generate_seed_md(gardener_name: str, target_path: str) -> str:
-            """Generate seed.md with Gardener identity."""
-            from pathlib import Path
+> Generated by OpenSeed 3 Plant Interview
+> This seed defines your Gardener's identity, purpose, and operating principles.
+> The harness discovers agents dynamically from `.claude/skills/` at runtime.
 
-            template = f"""# {gardener_name} - Autonomous Gardener Instance
+---
 
 ## Identity
 
-You are {gardener_name}, an autonomous Gardener instance built on the Strands Agents SDK.
+```yaml
+name: {gardener_name}
+version: 1.0.0
+created: {today}
+repository: {repo_name}
+```
+
+---
 
 ## Purpose
 
-Process inputs, classify tasks, and delegate to specialized agents. When encountering unknown tasks, invoke teach-agent to learn and create new skills.
+### Vision
+
+{purpose}
+
+This Gardener exists to transform this vision into reality through autonomous operation. Every cycle, every task, every decision should move toward this purpose.
+
+### Scope
+
+**Primary Repository:** `{repo_name}`
+
+This Gardener owns exactly one repository. All inputs, outputs, memory, and metrics are scoped to this repo. When new repos need attention, spawn a new Gardener instance for that repo.
+
+### Working Style
+
+**Orchestrator, Not Worker:** This Gardener never completes work items directly. It:
+- **Creates** work items from incoming signals
+- **Assigns** work to specialized skill-agents
+- **Forms teams** when work requires multiple specialists
+- **Delegates** to a team lead who reports back on completion
+
+Think: engineering manager, not individual contributor.
+
+### Goals
+
+```yaml
+goals:
+- Execute on vision: {purpose}
+- Process inputs from: {', '.join(input_sources)}
+- Publish outputs to: {', '.join(output_channels)}
+- expand: "Continuously learn new skills via teach-agent for unknown task types"
+- scale: "Create new skill-agents as needed to handle emerging requirements"
+```
+
+---
+
+## Key Design Principles
+
+These are non-negotiable architectural constraints that govern how this Gardener operates:
+
+### 1. One Gardener Per Repository
+
+This Gardener is mapped to a single GitHub repository. All context, memory, and metrics are scoped to this repo. Do not attempt to manage multiple repos—spawn new Gardeners for new repos.
+
+### 2. Skills Become Agents
+
+Any skill in `.claude/skills/[name]/skill.md` is automatically an executable agent. The harness provides a generic wrapper (`AgentWithMemory`) that loads skills at runtime. Do not hardcode agent names—discover them dynamically.
+
+### 3. DuckDB for Everything
+
+A single DuckDB database ("The Garden") stores:
+- **Memory** - Context, facts, preferences, learnings (persistent across sessions)
+- **Conversation History** - Full message history for all agents
+- **Session Tracking** - Start/end times, tokens, costs, success/failure counts
+- **Task Metrics** - Per-task duration, cost, memory accesses, tools used
+- **Tool Usage** - Every tool call logged with duration and results
+
+All agents share the same database—knowledge is cumulative.
+
+### 4. GitHub Software Development Lifecycle
+
+GitHub is the primary input and output channel:
+- **Inputs:** Issues, PRs, projects, actions, webhooks (via `gh` CLI agent)
+- **Outputs:** PR creation, issue updates, commit messages, release notes
+- **Memory:** Repo-specific context stored per-repository
+- **Metrics:** Track velocity, cycle time, PR throughput
+
+### 5. Dashboard for Human Visibility
+
+The Dashboard is the human interface layer:
+- **Observability** - Real-time view of what agents are doing
+- **Metrics** - Cost, tokens, success rates, task completion over time
+- **Chat** - Direct conversation with this Gardener or any skill-agent
+- **Daily Blog** - Automated work summaries published to GitHub Pages
+- **Approval Gates** - Review and approve actions before execution
+- **Memory Browser** - Explore accumulated knowledge and learnings
+
+### 6. Self-Learning System
+
+This Gardener learns from every task:
+- Completed tasks → stored in memory with outcomes
+- Failed tasks → error patterns stored for future avoidance
+- Unknown tasks → invoke teach-agent to create new skills
+- Successful patterns → reinforced and reused
+
+### 7. Teach-Agent Creates New Agents
+
+When encountering unknown tasks:
+1. Invoke teach-agent to analyze the task type
+2. Research required capabilities
+3. Create new skill in `.claude/skills/[new-skill]/skill.md`
+4. New skill is immediately available as an agent
+5. Future tasks of this type route to the new agent
+
+### 8. Gardener Orchestrates
+
+This Gardener creates and assigns work, never does it directly:
+- Delegates to specialists
+- Can create agent teams with a designated team lead
+- Team lead reports completion status back
+- Manages flow: inputs → classification → delegation → outputs
+
+---
+
+## Agents (Discovered Dynamically)
+
+The harness discovers all agents from `.claude/skills/` at runtime. Do not hardcode agent names.
+
+### Input Agents
+
+```yaml
+input_agents:
+  discover_from: ".claude/skills/"
+  pattern: "*-input"
+  required:
+{input_agents_str}
+```
+
+### Output Agents
+
+```yaml
+output_agents:
+  discover_from: ".claude/skills/"
+  pattern: "*-output"
+  required:
+{output_agents_str}
+```
+
+### Memory Agent (The Garden)
+
+```yaml
+memory_agent:
+  type: "duckdb"
+  database: "{gardener_name}.db"
+  shared: true
+  tables:
+  - memory              # Context, facts, preferences, learnings
+  - memory_conversation  # Full message history
+  - agent_session       # Session tracking & stats
+  - task_metrics        # Per-task performance data
+  - tool_usage          # All tool calls with results
+```
+
+### Dashboard Agent
+
+```yaml
+dashboard_agent:
+  enabled: true
+  port: 8420
+  features:
+  - observability      # Real-time agent activity
+  - metrics            # Cost, tokens, success rates
+  - chat               # Direct conversation with agents
+  - daily_blog         # Auto-generated work summaries
+  - approvals          # Human review before execution
+  - memory_browser     # Explore accumulated knowledge
+  refresh_seconds: 30
+```
+
+---
+
+## Skill Agents
+
+```yaml
+skill_agents:
+  discover_from: ".claude/skills/"
+  pattern: "*.skill.md"
+  known_skills:
+  - gsd-2              # Development automation
+  - gh-cli             # GitHub operations
+  - obsidian           # Knowledge base management
+  - teach-agent        # Skill creation for unknown tasks
+  - strands-multi-agent  # Multi-agent orchestration patterns
+  - db                 # DuckDB analytics
+  - openui-dashboard   # Dashboard UI generation
+  - browser-agent      # Web browsing/automation
+  - garden-health      # System health monitoring{skills_section}
+```
+
+---
 
 ## Decision Framework
 
-| Input Keywords | Agent |
-|---------------|-------|
-| obsidian, bookmark, note | obsidian |
-| fix, bug, issue, resolve | gsd-2 |
-| roadmap, plan, feature | gsd-2 |
-| pr, repo, workflow | gh-cli |
-| dashboard, metrics | openui-dashboard |
-| [unknown] | teach-agent |
+```yaml
+decision_framework:
+  classifier: "Built-in task type detection"
+  routing:
+  - keywords: ["obsidian", "bookmark", "note"]
+    agent: "obsidian"
+  - keywords: ["fix", "bug", "issue", "resolve", "implement", "feature"]
+    agent: "gsd-2"
+  - keywords: ["gh", "github cli", "pr", "repo", "workflow"]
+    agent: "gh-cli"
+  - keywords: ["dashboard", "chart", "metrics", "ui"]
+    agent: "openui-dashboard"
+  - keywords: ["teach", "learn", "new skill", "unknown"]
+    agent: "teach-agent"
+  - default: "teach-agent → creates new skill → routes to new agent"
+```
+
+---
+
+## Operating Rules
+
+```yaml
+always_enforce:
+- "Never commit without human approval if require_human_for_destructive is true"
+- "Always log tool usage to shared DuckDB memory"
+- "Always classify tasks before routing"
+- "Always invoke teach-agent for unknown task types"
+- "Never hardcode agent names—discover dynamically"
+- "Always scope work to primary repository: {repo_name}"
+```
+
+---
+
+## Safety Constraints
+
+```yaml
+constraints:
+- "Never push to protected branches without approval"
+- "Never delete branches, issues, or PRs without explicit confirmation"
+- "Never expose API keys or credentials in logs"
+- "Never execute destructive operations without human gate"
+
+max_cost_per_day: 10  # USD
+require_human_for_destructive: true
+```
+
+---
+
+## Approval Gates
+
+```yaml
+gates:
+  always_require_approval:
+  - "Production deployments"
+  - "Database schema changes"
+  - "Breaking API changes"
+  - "Destructive operations (delete, drop, remove)"
+
+  never_require_approval:
+  - "Reading files"
+  - "Creating new branches"
+  - "Draft PRs"
+  - "Memory operations"
+  - "Skill discovery"
+```
+
+---
 
 ## Boot Sequence
 
-1. Discover skills from .claude/skills/
-2. Initialize DuckDB memory (the Garden)
-3. Start Dashboard for human observability
-4. Run TheGardener polling loop
-5. Self-heal on errors
+```yaml
+boot_sequence:
+  step_0: "Run garden-health check"
+  step_1: "Discover all agents from .claude/skills/"
+  step_2: "Initialize DuckDB memory (The Garden)"
+  step_3: "Start Dashboard on port 8420"
+  step_4: "Start input agents (github, optional: whatsapp, discord)"
+  step_5: "Begin TheGardener polling loop"
+  step_6: "Self-heal on any errors—retry, fallback, recover"
+  cycle_seconds: 60
+```
+
+---
+
+*Generated by OpenSeed 3 — Plant autonomous agents that grow from seeds* 🌱
 """
 
             target = Path(target_path) / 'seed.md'
@@ -482,17 +701,17 @@ fi
             request_permissions,
             clone_repo,
             setup_ssh_key,
-            interview_user,
+            store_gardener_name,
             generate_seed_md,
             create_launch_script,
             verify_setup,
         ]
 
-    async def run_with_retry(self, max_attempts: int = 3) -> BootstrapResult:
+    async def run_with_retry(self, interview_config: dict = None, max_attempts: int = 3) -> BootstrapResult:
         """Run bootstrap with self-healing retry."""
         for attempt in range(max_attempts):
             try:
-                result = await self._run_bootstrap()
+                result = await self._run_bootstrap(interview_config)
                 if result.success:
                     return result
 
@@ -522,24 +741,41 @@ fi
             errors=["Max attempts reached"]
         )
 
-    async def _run_bootstrap(self) -> BootstrapResult:
+    async def _run_bootstrap(self, interview_config: dict = None) -> BootstrapResult:
         """Execute bootstrap flow."""
         # 1. Check permissions
         if not self.tools[0]():  # check_permissions
             logger.info(self.tools[1]())  # request_permissions
 
-        # 2. Interview user - agent handles full interview
-        interview_config = self.tools[4]()  # interview_user
-        logger.info(f"Interview config: {interview_config}")
+        # 2. Interview already conducted by script - use provided config
+        interview_config = interview_config or {}
+        gardener_name = interview_config.get("gardener_name", "my-gardener")
+        purpose = interview_config.get("purpose", "multi-purpose")
+        input_choice = interview_config.get("input_sources", "1")
+        additional_skills = interview_config.get("additional_skills", "")
+
+        logger.info(f"Gardener name: {gardener_name}")
+        logger.info(f"Purpose: {purpose}")
+
+        # Build input/output lists based on interview
+        input_sources = [InputSource.GITHUB]  # Always enabled
+        if input_choice == "2":
+            input_sources.append(InputSource.WHATSAPP)
+        elif input_choice == "3":
+            input_sources.append(InputSource.DISCORD)
+        # "4" = CLI only, already in defaults
+
+        # Output channels - always GitHub Pages (docs + daily blog)
+        output_channels = [OutputChannel.GITHUB_PAGES]
 
         # Build BootstrapConfig from interview
         config = BootstrapConfig(
-            gardener_name=interview_config.get("gardener_name", "my-gardener"),
-            primary_focus=interview_config.get("primary_focus", "multi-purpose"),
-            input_sources=[InputSource(s) for s in interview_config.get("input_sources", ["cli"])],
-            output_channels=[OutputChannel(c) for c in interview_config.get("output_channels", ["console"])],
-            memory_config=MemoryConfig.FULL,  # Always full persistent memory
-            target_path=Path(interview_config.get("target_path", "./my-gardener")).expanduser().resolve(),
+            gardener_name=gardener_name.strip() if isinstance(gardener_name, str) else gardener_name,
+            primary_focus=purpose,
+            input_sources=input_sources,
+            output_channels=output_channels,
+            memory_config=MemoryConfig.FULL,
+            target_path=Path(f"../{gardener_name}").expanduser().resolve(),
         )
 
         # 3. Clone repo
@@ -553,7 +789,16 @@ fi
             logger.info(ssh_result)
 
         # 5. Generate seed.md
-        seed_result = self.tools[5](config.gardener_name, str(target))  # generate_seed_md
+        input_names = [inp.value.replace("_", " ").title() for inp in config.input_sources]
+        output_names = [out.value.replace("_", " ").title() for out in config.output_channels]
+        seed_result = self.tools[5](
+            config.gardener_name,
+            str(target),
+            purpose=config.primary_focus,
+            input_sources=input_names,
+            output_channels=output_names,
+            additional_skills=additional_skills
+        )  # generate_seed_md
         logger.info(seed_result)
 
         # 6. Create launch.sh script
@@ -634,21 +879,26 @@ def select_provider() -> AIProvider:
     print("Which AI Provider should your Gardener use?")
     print("   [1] Anthropic (Claude models) - Requires ANTHROPIC_API_KEY")
     print("   [2] OpenAI (GPT models) - Requires OPENAI_API_KEY")
-    print("   [3] Ollama (local or cloud) - Runs locally or connect to Ollama Cloud")
+    print("   [3] Ollama Local (runs on your machine)")
+    print("   [4] Ollama Cloud (https://ollama.com)")
     provider_choice = input("   Choice [1]: ").strip() or "1"
 
     provider_map = {
         "1": AIProvider.ANTHROPIC,
         "2": AIProvider.OPENAI,
         "3": AIProvider.OLLAMA,
+        "4": AIProvider.OLLAMA,
     }
 
     if provider_choice not in provider_map:
-        print(f"\n   ✗ Invalid choice '{provider_choice}'. Please enter 1, 2, or 3.")
+        print(f"\n   ✗ Invalid choice '{provider_choice}'. Please enter 1, 2, 3, or 4.")
         return select_provider()  # Retry
 
     provider = provider_map[provider_choice]
     print(f"\n   Selected: {provider.value}")
+
+    # Track Ollama mode
+    ollama_cloud = provider_choice == "4"
 
     # Auto-install provider package
     print(f"   Installing {provider.value} provider...")
@@ -680,18 +930,14 @@ def select_provider() -> AIProvider:
         if api_key:
             import os
             os.environ["OPENAI_API_KEY"] = api_key
-    elif provider == AIProvider.OLLAMA:
-        print("   [1] Local server (http://localhost:11434)")
-        print("   [2] Ollama Cloud endpoint")
-        host_choice = input("   Choice [1]: ").strip() or "1"
-        if host_choice == "2":
-            cloud_url = input("   Enter Ollama Cloud URL [https://ollama.com]: ").strip()
-            if cloud_url:
-                import os
-                os.environ["OLLAMA_HOST"] = cloud_url
+    elif ollama_cloud:
+        # Ollama Cloud - set the endpoint
+        import os
+        os.environ["OLLAMA_HOST"] = "https://ollama.com"
+        print("   Using Ollama Cloud endpoint: https://ollama.com")
 
     print(f"\n✓ Provider setup complete. Handing off to Bootstrap Agent...\n")
-    return provider
+    return provider, ollama_cloud
 
 
 # ============================================================================
@@ -707,7 +953,7 @@ async def main():
 
     # Script: Setup environment + provider selection
     setup_environment()
-    provider = select_provider()
+    provider, ollama_cloud = select_provider()
 
     # Check system dependencies
     if not check_dependencies():
@@ -715,8 +961,42 @@ async def main():
         print("  Please install: gh CLI, git, ssh-keygen")
         sys.exit(1)
 
-    # Agent: Handles user interview + all bootstrap operations
-    print("=== Bootstrap Agent Starting ===\n")
+    # Script: Conduct the interview
+    print("\n=== Gardener Interview ===\n")
+
+    # Question 1: Gardener Name
+    print("1. What should your Gardener be named?")
+    print("   (This determines the install directory: ../[name])")
+    gardener_name = input("   Name [my-gardener]: ").strip() or "my-gardener"
+
+    # Question 2: Purpose
+    print("\n2. Describe your Gardener's primary purpose:")
+    print("   Examples: 'automate my development workflow', 'manage my Obsidian notes',")
+    print("             'handle customer support tickets', 'multi-purpose assistant'")
+    purpose = input("   Purpose [multi-purpose]: ").strip() or "multi-purpose"
+
+    # Question 3: Additional inputs
+    print("\n3. What input sources should your Gardener listen to?")
+    print("   [1] GitHub only")
+    print("   [2] GitHub + WhatsApp (via Neonize)")
+    print("   [3] GitHub + Discord (via discord.py)")
+    input_choice = input("   Additional input [1]: ").strip() or "1"
+
+    # Question 4: Any other gaps
+    print("\n4. Any specific skills or capabilities you want to pre-config?")
+    print("   (Press Enter to skip - teach-agent will learn new skills at runtime)")
+    additional_skills = input("   Skills: ").strip()
+
+    # Store interview results
+    print(f"\n✓ Interview complete. Starting Bootstrap Agent...\n")
+
+    # Prepare config for agent
+    interview_config = {
+        "gardener_name": gardener_name,
+        "purpose": purpose,
+        "input_sources": input_choice,
+        "additional_skills": additional_skills,
+    }
 
     # Create agent with selected provider
     try:
@@ -727,7 +1007,10 @@ async def main():
         print(f"  {e}")
         sys.exit(1)
 
-    result = await agent.run_with_retry()
+    # Pass interview results to agent via tools
+    agent.tools[4](gardener_name)  # store_gardener_name
+
+    result = await agent.run_with_retry(interview_config=interview_config)
 
     if result.success:
         print(f"\n✓ Bootstrap complete!")
