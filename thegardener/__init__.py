@@ -38,6 +38,8 @@ from thegardener.agent import (
 from thegardener.harness import (
     AgentHarness,
     HarnessConfig,
+    ConfigLoader,
+    SkillLoader,
 )
 from thegardener.inputs import (
     InputSource,
@@ -76,6 +78,7 @@ __all__ = [
     # Harness
     "AgentHarness",
     "HarnessConfig",
+    "ConfigLoader",
     # Inputs
     "InputSource",
     "GitHubInput",

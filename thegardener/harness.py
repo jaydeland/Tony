@@ -119,6 +119,147 @@ class SkillLoader:
 
 
 # ============================================================================
+# Config Loader
+# ============================================================================
+
+class ConfigLoader:
+    """
+    Loads TheGardener configuration from seed.md (R/O identity) and config/ directory.
+
+    Loading order:
+    1. seed.md - Immutable identity (read-only)
+    2. config/*.md - Mutable behaviors, rules, agents
+    """
+
+    def __init__(self, config_dir: str = "thegardener/config", seed_path: str = "seed.md"):
+        self.config_dir = Path(config_dir)
+        self.seed_path = Path(seed_path)
+        self._seed_content: Optional[str] = None
+        self._config_files: list[str] = []
+        self._combined_context: Optional[str] = None
+
+    def load_seed(self) -> Optional[str]:
+        """
+        Load seed.md - the immutable identity file (read-only).
+
+        This file defines the Gardener's core identity and purpose.
+        It should never be modified by the running system.
+        """
+        if self._seed_content is not None:
+            return self._seed_content
+
+        if not self.seed_path.exists():
+            logger.warning(f"seed.md not found: {self.seed_path}")
+            return None
+
+        self._seed_content = self.seed_path.read_text()
+        logger.info(f"Loaded seed.md (R/O): {self.seed_path}")
+        return self._seed_content
+
+    def is_seed_readonly(self) -> bool:
+        """Check if seed.md is marked as read-only."""
+        if not self.seed_path.exists():
+            return False
+        # Check file permissions (Unix) or read-only attribute
+        import stat
+        mode = self.seed_path.stat().st_mode
+        return not (mode & stat.S_IWUSR)
+
+    def load_config_files(self) -> dict[str, str]:
+        """
+        Load all .md files from config/ directory.
+
+        Returns dict of {filename: content}
+        """
+        if not self.config_dir.exists():
+            logger.warning(f"Config directory not found: {self.config_dir}")
+            return {}
+
+        configs = {}
+        for md_file in sorted(self.config_dir.glob("*.md")):
+            configs[md_file.name] = md_file.read_text()
+            logger.debug(f"Loaded config: {md_file.name}")
+
+        self._config_files = list(configs.keys())
+        return configs
+
+    def get_combined_context(self) -> str:
+        """
+        Get combined context from seed.md + config/*.md files.
+
+        This builds the complete system context for TheGardener.
+        """
+        if self._combined_context is not None:
+            return self._combined_context
+
+        parts = []
+
+        # 1. Load seed.md (identity - R/O)
+        seed = self.load_seed()
+        if seed:
+            parts.append("# IDENTITY (seed.md - READ ONLY)")
+            parts.append("=" * 50)
+            parts.append(seed)
+            parts.append("")
+
+        # 2. Load config/*.md (behaviors, rules, agents)
+        configs = self.load_config_files()
+        if configs:
+            parts.append("# CONFIGURATION (thegardener/config/*.md)")
+            parts.append("=" * 50)
+            for filename, content in configs.items():
+                parts.append(f"\n## File: {filename}\n")
+                parts.append(content)
+                parts.append("")
+
+        self._combined_context = "\n".join(parts)
+        return self._combined_context
+
+    def get_agent_registry(self) -> list[dict]:
+        """
+        Parse agents.md to get registered agents.
+
+        Returns list of agent definitions.
+        """
+        configs = self.load_config_files()
+        agents = []
+
+        # Check for agents.md
+        if "agents.md" in configs:
+            content = configs["agents.md"]
+            # Parse markdown table for agent definitions
+            # This is a simple parser - could be enhanced
+            lines = content.split("\n")
+            in_table = False
+            headers = []
+
+            for line in lines:
+                if line.startswith("| Agent |"):
+                    in_table = True
+                    headers = [h.strip() for h in line.split("|") if h.strip()]
+                    continue
+                if in_table and line.startswith("|") and "---" not in line:
+                    cells = [c.strip() for c in line.split("|") if c.strip()]
+                    if len(cells) >= 2 and cells[0] != "Agent":
+                        agents.append({
+                            "name": cells[0],
+                            "source": cells[1] if len(cells) > 1 else "unknown",
+                            "role": cells[2] if len(cells) > 2 else "",
+                            "required": cells[3] if len(cells) > 3 else "no",
+                        })
+                elif in_table and not line.startswith("|"):
+                    in_table = False
+
+        return agents
+
+    def reload(self):
+        """Force reload of all config files."""
+        self._seed_content = None
+        self._combined_context = None
+        self._config_files = []
+
+
+# ============================================================================
 # Harness Configuration
 # ============================================================================
 
@@ -130,6 +271,8 @@ class HarnessConfig:
     max_context_memories: int = 10
     memory_retention_days: int = 30
     skills_dir: str = ".claude/skills"
+    config_dir: str = "thegardener/config"
+    seed_path: str = "seed.md"
 
 
 # ============================================================================
@@ -153,8 +296,13 @@ class AgentHarness:
         self._setup_database()
         self.skill_loader = SkillLoader()
         self.skill_loader.SKILL_DIR = Path(self.config.skills_dir)
+        self.config_loader = ConfigLoader(
+            config_dir=self.config.config_dir,
+            seed_path=self.config.seed_path
+        )
         self._agents: dict[str, AgentWithMemory] = {}
         self._model = self.config.model or AnthropicModel()
+        self._registered_agents: dict[str, dict] = {}  # name -> {source, skill_path, config}
 
     def _setup_database(self):
         """Initialize shared metrics database."""
@@ -172,7 +320,11 @@ class AgentHarness:
 
     def create_gardener(self, name: str = "TheGardener") -> AgentWithMemory:
         """Create TheGardener orchestrator agent with full context."""
-        gardener_system = """You are TheGardener, an autonomous orchestrator.
+        # Load combined context from seed.md + config/*.md
+        combined_context = self.config_loader.get_combined_context()
+
+        # Base system prompt with core capabilities
+        base_system = """You are TheGardener, an autonomous orchestrator.
 
 Your role:
 - Process inputs from GitHub and WhatsApp
@@ -187,14 +339,14 @@ Key capabilities:
 - create_new_agent(task) - Use teach-agent to learn and create new agent
 - check_available_agents() - List all available agents
 - classify_input(content) - Determine task type
-
-Decision framework:
-- "obsidian", "bookmark" → obsidian agent
-- "fix", "bug", "issue" → github-fix agent
-- "roadmap", "plan", "feature" → roadmap agent
-- "extract", "article" → web-extract agent
-- [unknown] → teach-agent → new skill
 """
+
+        # Combine base system + seed.md + config files
+        if combined_context:
+            gardener_system = f"{base_system}\n\n{combined_context}"
+        else:
+            gardener_system = base_system
+
         tools = self._create_gardener_tools()
 
         config = AgentConfig(
@@ -375,3 +527,70 @@ Decision framework:
         for agent_id, agent in self._agents.items():
             all_stats[agent_id] = agent.get_session_stats(days=days)
         return all_stats
+
+    # ------------------------------------------------------------------------
+    # Agent Registration
+    # ------------------------------------------------------------------------
+
+    def register_core_agents(self):
+        """Register core agents from config/agents.md."""
+        core_agents = self.config_loader.get_agent_registry()
+        for agent_def in core_agents:
+            if agent_def.get("required") == "yes":
+                self._registered_agents[agent_def["name"]] = {
+                    "source": agent_def.get("source", "config"),
+                    "required": True,
+                    "role": agent_def.get("role", ""),
+                }
+        logger.info(f"Registered {len(core_agents)} core agents from config")
+
+    def register_skill_agents(self):
+        """Register agents from .claude/skills/ directory."""
+        skills = self.skill_loader.list_skills()
+        for skill_name in skills:
+            frontmatter = self.skill_loader.get_frontmatter(skill_name)
+            self._registered_agents[skill_name] = {
+                "source": f"skill:{skill_name}",
+                "skill_path": f".claude/skills/{skill_name}/skill.md",
+                "triggers": frontmatter.get("tags", []),
+                "description": frontmatter.get("description", ""),
+            }
+        logger.info(f"Registered {len(skills)} skill agents")
+
+    def register_agent(self, name: str, source: str, skill_path: str = None, config: dict = None):
+        """
+        Register an agent at runtime.
+
+        Args:
+            name: Agent name/skill name
+            source: Where the agent came from (config, skill, runtime)
+            skill_path: Path to skill file if applicable
+            config: Optional agent configuration
+        """
+        self._registered_agents[name] = {
+            "source": source,
+            "skill_path": skill_path,
+            "config": config or {},
+            "registered_at": str(duckdb.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]),
+        }
+        logger.info(f"Registered agent '{name}' from {source}")
+
+    def list_registered_agents(self) -> dict[str, dict]:
+        """List all registered agents with their metadata."""
+        return self._registered_agents.copy()
+
+    def get_agent_info(self, name: str) -> Optional[dict]:
+        """Get registration info for a specific agent."""
+        return self._registered_agents.get(name)
+
+    def is_agent_registered(self, name: str) -> bool:
+        """Check if an agent is registered."""
+        return name in self._registered_agents
+
+    def reload_configs(self):
+        """Reload all config files and re-register agents."""
+        self.config_loader.reload()
+        self._registered_agents.clear()
+        self.register_core_agents()
+        self.register_skill_agents()
+        logger.info("Reloaded all configs and re-registered agents")
